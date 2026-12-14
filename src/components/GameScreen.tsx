@@ -53,8 +53,25 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   useEffect(() => {
     const game = gameRef.current;
     if (!game) return;
-    const scene = game.scene.getScene("GameScene") as GameScene;
-    scene.setNetworkInfo(roomId, playerId, playerName);
+
+    const maxAttempts = 30;
+    let attempts = 0;
+
+    const tryConnect = () => {
+      const scene = game.scene.getScene("GameScene") as GameScene | null;
+      if (scene) {
+        scene.setNetworkInfo(roomId, playerId, playerName);
+        return;
+      }
+      attempts++;
+      if (attempts < maxAttempts) {
+        setTimeout(tryConnect, 100);
+      } else {
+        console.error("GameScene not found after", maxAttempts, "attempts");
+      }
+    };
+
+    tryConnect();
   }, [roomId, playerId, playerName]);
 
   useEffect(() => {

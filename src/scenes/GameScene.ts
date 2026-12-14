@@ -80,6 +80,9 @@ export class GameScene extends Phaser.Scene {
   private latestState: GameStateSnapshot | null = null;
   private stateReceived = false;
 
+  private isSceneReady = false;
+  private pendingNetworkInfo: { roomId: string; playerId: string; playerName: string } | null = null;
+
   private mapGraphics!: Phaser.GameObjects.Graphics;
   private playerSprites: Map<string, Phaser.GameObjects.Container> = new Map();
   private bombGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
@@ -106,7 +109,11 @@ export class GameScene extends Phaser.Scene {
     this.roomId = roomId;
     this.playerId = playerId;
     this.playerName = playerName;
-    this.connectSocket();
+    if (this.isSceneReady) {
+      this.connectSocket();
+    } else {
+      this.pendingNetworkInfo = { roomId, playerId, playerName };
+    }
   }
 
   create(): void {
@@ -182,6 +189,16 @@ export class GameScene extends Phaser.Scene {
     this.spaceKey = this.input.keyboard!.addKey(
       Phaser.Input.Keyboard.KeyCodes.SPACE
     );
+
+    this.isSceneReady = true;
+    if (this.pendingNetworkInfo) {
+      const info = this.pendingNetworkInfo;
+      this.pendingNetworkInfo = null;
+      this.roomId = info.roomId;
+      this.playerId = info.playerId;
+      this.playerName = info.playerName;
+      this.connectSocket();
+    }
   }
 
   private connectSocket(): void {
