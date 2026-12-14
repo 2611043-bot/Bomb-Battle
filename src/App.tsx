@@ -45,6 +45,7 @@ export default function App() {
         <RoomWait
           roomId={roomId!}
           playerId={playerId!}
+          playerName={playerName!}
           onBack={() => setView("roomList")}
           onStartGame={() => setView("game")}
         />

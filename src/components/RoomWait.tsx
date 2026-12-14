@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { io, Socket } from "socket.io-client";
 
 interface RoomWaitProps {
   roomId: string;
   playerId: string;
+  playerName: string;
   onBack: () => void;
   onStartGame: () => void;
 }
@@ -10,6 +12,7 @@ interface RoomWaitProps {
 export const RoomWait: React.FC<RoomWaitProps> = ({
   roomId,
   playerId,
+  playerName,
   onBack,
   onStartGame,
 }) => {
@@ -17,12 +20,48 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isHost, setIsHost] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
     fetchRoom();
     const interval = setInterval(fetchRoom, 2000);
-    return () => clearInterval(interval);
-  }, [roomId]);
+
+    // Socket.IO接続：game:startイベントをリッスンして全プレイヤーが同時にゲーム画面へ遷移
+    const socket = io(window.location.origin, {
+      transports: ["websocket", "polling"],
+    });
+    socketRef.current = socket;
+
+    socket.on("connect", () => {
+      // 既存のREST API参加プレイヤーとしてルームに参加（重複防止のためplayerIdを明示）
+      socket.emit(
+        "room:join",
+        roomId,
+        playerName,
+        playerId,
+        (result: { ok: boolean; playerId?: string; error?: string }) => {
+          if (!result.ok) {
+            console.error("Room join failed:", result.error);
+          }
+        }
+      );
+    });
+
+    socket.on("game:start", () => {
+      // ホスト以外のプレイヤーも試合開始通知を受け取りゲーム画面へ遷移
+      onStartGame();
+    });
+
+    socket.on("disconnect", () => {
+      console.log("Socket disconnected");
+    });
+
+    return () => {
+      clearInterval(interval);
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [roomId, playerId, playerName]);
 
   async function fetchRoom() {
     try {
@@ -60,7 +99,8 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
       });
       if (!res.ok) throw new Error("Failed to start");
     } catch {
-      // ignore - start game anyway for local testing
+      // REST APIで開始エラーの場合はSocket.IOで送信
+      socketRef.current?.emit("game:start", roomId);
     }
     onStartGame();
   }

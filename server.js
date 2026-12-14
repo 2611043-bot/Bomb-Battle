@@ -830,7 +830,7 @@ app.get("/api/rooms/:roomId", (req, res) => {
 io.on("connection", (socket) => {
   console.log(`Socket connected: ${socket.id}`);
 
-  socket.on("room:join", (roomId, playerName, callback) => {
+  socket.on("room:join", (roomId, playerName, existingPlayerId, callback) => {
     const room = rooms.get(roomId);
     if (!room) {
       callback({ ok: false, error: "Room not found" });
@@ -844,40 +844,58 @@ io.on("connection", (socket) => {
       socket.leave(socket.data.roomId);
     }
     socket.data.roomId = roomId;
-    socket.data.playerId = socket.id;
+    // 既存のREST API参加プレイヤーIDを優先、なければsocket.idを使用
+    const playerId = existingPlayerId || socket.id;
+    socket.data.playerId = playerId;
     socket.join(roomId);
-    const player = {
-      id: socket.id,
-      name: playerName,
-      team: null,
-      color: defaultColor(room.players.length),
-      isHost: room.players.length === 0,
-      isNPC: false,
-    };
-    room.players.push(player);
+    // 既に同じIDのプレイヤーがいる場合は重複追加を防ぐ
+    const existingPlayer = room.players.find((p) => p.id === playerId);
+    if (!existingPlayer) {
+      const player = {
+        id: playerId,
+        name: playerName,
+        team: null,
+        color: defaultColor(room.players.length),
+        isHost: room.players.length === 0,
+        isNPC: false,
+      };
+      room.players.push(player);
+    }
     room.lastActivity = Date.now();
     if (!roomGames.has(roomId)) {
       const game = new Game(13, 13, 40, TIME_LIMIT_SEC, room.mode);
       roomGames.set(roomId, game);
       roomAIs.set(roomId, new Map());
-      if (room.players.length > 0) {
-        const host = room.players[0];
-        game.addPlayer(host.id, host.name, host.team, 1, 1);
+      // ゲームに全プレイヤーを追加（重複チェック付き）
+      for (const p of room.players) {
+        if (!game.players.has(p.id)) {
+          const positions = [
+            { x: 1, y: 1 },
+            { x: 11, y: 1 },
+            { x: 1, y: 11 },
+            { x: 11, y: 11 },
+          ];
+          const pos = positions[Math.min(Array.from(game.players.keys()).length, positions.length - 1)];
+          game.addPlayer(p.id, p.name, p.team, pos.x, pos.y);
+        }
       }
-      startGameLoop(roomId);
+      // ゲームループはgame:start受信後に開始する（1人だけで即終了を防ぐ）
     }
     const game = roomGames.get(roomId);
     const positions = [
-      { x: 1, y: 1 }, { x: 11, y: 1 }, { x: 1, y: 11 }, { x: 11, y: 11 },
+      { x: 1, y: 1 },
+      { x: 11, y: 1 },
+      { x: 1, y: 11 },
+      { x: 11, y: 11 },
     ];
-    const pos = positions[Math.min(room.players.length - 1, positions.length - 1)];
-    game.addPlayer(socket.id, playerName, null, pos.x, pos.y);
-    if (room.players.length === 1) {
-      player.isHost = true;
+    // 新規ソケット参加者がゲームにまだ追加されていない場合は追加
+    if (game && !game.players.has(playerId)) {
+      const pos = positions[Math.min(Array.from(game.players.keys()).length, positions.length - 1)];
+      game.addPlayer(playerId, playerName, null, pos.x, pos.y);
     }
-    console.log(`Player ${playerName} (${socket.id}) joined room ${roomId}`);
+    console.log(`Player ${playerName} (${playerId}) joined room ${roomId}`);
     io.to(roomId).emit("room:updated", room);
-    callback({ ok: true, playerId: socket.id });
+    callback({ ok: true, playerId });
   });
 
   socket.on("room:leave", (roomId, playerId) => {
@@ -887,49 +905,21 @@ io.on("connection", (socket) => {
   socket.on("game:start", (roomId) => {
     const room = rooms.get(roomId);
     if (!room) return;
-    const isHost = room.players.some((p) => p.id === socket.id && p.isHost);
+    // 試合中は重複開始を防ぐ
+    if (room.inGame) return;
+    const playerId = socket.data.playerId;
+    const isHost = room.players.some((p) => p.id === playerId && p.isHost);
     if (!isHost) return;
 
-    // NPC自動補充：人間プレイヤーが定員に満たない場合、NPCを追加
-    const humanPlayers = room.players.filter((p) => !p.isNPC);
-    const neededNPCs = room.maxPlayers - humanPlayers.length;
-    const difficulties = ["EASY", "NORMAL", "HARD"];
-
-    for (let i = 0; i < neededNPCs; i++) {
-      room.npcCounter += 1;
-      const npcId = `npc_${room.npcCounter}`;
-      const npcIndex = room.players.length;
-      const npcTeam = room.mode === "team" ? ["red", "blue", "green", "yellow"][npcIndex % 4] : null;
-      const npc = {
-        id: npcId,
-        name: `NPC ${room.npcCounter}`,
-        team: npcTeam,
-        color: defaultColor(npcIndex),
-        isHost: false,
-        isNPC: true,
-      };
-      room.players.push(npc);
-
-      // ゲームにNPCを追加
-      const game = roomGames.get(roomId);
-      if (game) {
-        const positions = [
-          { x: 1, y: 1 }, { x: 11, y: 1 }, { x: 1, y: 11 }, { x: 11, y: 11 },
-        ];
-        const pos = positions[Math.min(npcIndex, positions.length - 1)];
-        game.addPlayer(npcId, npc.name, npcTeam, pos.x, pos.y);
-        const ais = roomAIs.get(roomId);
-        if (ais) {
-          const difficulty = difficulties[i % difficulties.length];
-          ais.set(npcId, new BotAI(npcId, difficulty));
-        }
-      }
-    }
+    // NPC自動補充は無効化（人間プレイヤーのみで試合開始）
+    // BotAIクラスは保持し、将来再利用可能
 
     room.inGame = true;
     room.lastActivity = Date.now();
     io.to(roomId).emit("room:updated", room);
     io.to(roomId).emit("game:start", roomId);
+    // ゲームループを開始（全プレイヤーが揃ってから開始）
+    startGameLoop(roomId);
   });
 
   socket.on("player:input", (input) => {
@@ -977,7 +967,12 @@ function handlePlayerLeave(socket, roomId, playerId) {
   }
   const game = roomGames.get(roomId);
   if (game) {
-    game.removePlayer(playerId);
+    // プレゲーム中（inGame === false）はゲームから削除しない。
+    // RoomWait→GameScreen遷移時のソケット再接続で誤ってプレイヤーが消えるのを防ぐ。
+    // 試合中（inGame === true）のみ削除して、実際の離脱を反映する。
+    if (room.inGame) {
+      game.removePlayer(playerId);
+    }
   }
   socket.leave(roomId);
   socket.data.roomId = null;

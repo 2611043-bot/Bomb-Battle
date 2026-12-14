@@ -512,6 +512,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   showGameOver(): void {
+    // 接続中テキストを非表示にして重複を防ぐ
+    if (this.connectingText) {
+      this.connectingText.setVisible(false);
+    }
     if ((this.overlay as any).msg) {
       const msg = (this.overlay as any).msg;
       const subMsg = (this.overlay as any).subMsg;
