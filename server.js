@@ -954,25 +954,25 @@ function handlePlayerLeave(socket, roomId, playerId) {
   const playerIndex = room.players.findIndex((p) => p.id === playerId);
   if (playerIndex !== -1) {
     const isHost = room.players[playerIndex].isHost;
-    room.players.splice(playerIndex, 1);
-    if (isHost && room.players.length > 0) {
-      room.players[0].isHost = true;
-    }
-    if (room.players.length === 0) {
-      rooms.delete(roomId);
-      cleanupRoomGame(roomId);
-    } else {
-      io.to(roomId).emit("room:updated", room);
+    // プレゲーム中（inGame === false）はプレイヤーをroom.playersから削除しない。
+    // RoomWait→GameScreen遷移時の一時的なソケット切断でルームが消滅するのを防ぐ。
+    // 試合中（inGame === true）のみ削除して、実際の離脱を反映する。
+    if (room.inGame) {
+      room.players.splice(playerIndex, 1);
+      if (isHost && room.players.length > 0) {
+        room.players[0].isHost = true;
+      }
+      if (room.players.length === 0) {
+        rooms.delete(roomId);
+        cleanupRoomGame(roomId);
+      } else {
+        io.to(roomId).emit("room:updated", room);
+      }
     }
   }
   const game = roomGames.get(roomId);
-  if (game) {
-    // プレゲーム中（inGame === false）はゲームから削除しない。
-    // RoomWait→GameScreen遷移時のソケット再接続で誤ってプレイヤーが消えるのを防ぐ。
-    // 試合中（inGame === true）のみ削除して、実際の離脱を反映する。
-    if (room.inGame) {
-      game.removePlayer(playerId);
-    }
+  if (game && room.inGame) {
+    game.removePlayer(playerId);
   }
   socket.leave(roomId);
   socket.data.roomId = null;
@@ -989,16 +989,10 @@ function cleanupInactiveRooms() {
   const now = Date.now();
   const INACTIVE_LIMIT_MS = 5 * 60 * 1000; // 5分
   for (const [roomId, room] of rooms) {
-    const humanCount = room.players.filter((p) => !p.isNPC).length;
-    // 人間プレイヤーが0人で、試合中でない場合は即時削除
-    if (humanCount === 0 && !room.inGame) {
-      rooms.delete(roomId);
-      cleanupRoomGame(roomId);
-      console.log(`Room ${roomId} deleted: no human players`);
-      continue;
-    }
-    // 待機中で5分間活動がない場合は削除
-    if (!room.inGame && now - room.lastActivity > INACTIVE_LIMIT_MS) {
+    // 試合中のルームは絶対に削除しない
+    if (room.inGame) continue;
+    // 待機中で5分間活動がない場合のみ削除
+    if (now - room.lastActivity > INACTIVE_LIMIT_MS) {
       rooms.delete(roomId);
       cleanupRoomGame(roomId);
       console.log(`Room ${roomId} deleted: inactive for 5 minutes`);

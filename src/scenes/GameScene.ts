@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { io, Socket } from "socket.io-client";
+import type { Socket } from "socket.io-client";
 import { ItemType, Team } from "../types";
 
 const CELL = 40;
@@ -81,7 +81,12 @@ export class GameScene extends Phaser.Scene {
   private stateReceived = false;
 
   private isSceneReady = false;
-  private pendingNetworkInfo: { roomId: string; playerId: string; playerName: string } | null = null;
+  private pendingNetworkInfo: {
+    socket: Socket;
+    roomId: string;
+    playerId: string;
+    playerName: string;
+  } | null = null;
 
   private mapGraphics!: Phaser.GameObjects.Graphics;
   private playerSprites: Map<string, Phaser.GameObjects.Container> = new Map();
@@ -105,15 +110,79 @@ export class GameScene extends Phaser.Scene {
     super("GameScene");
   }
 
-  setNetworkInfo(roomId: string, playerId: string, playerName: string): void {
+  setNetworkInfo(
+    socket: Socket,
+    roomId: string,
+    playerId: string,
+    playerName: string
+  ): void {
+    this.socket = socket;
     this.roomId = roomId;
     this.playerId = playerId;
     this.playerName = playerName;
     if (this.isSceneReady) {
-      this.connectSocket();
+      this.setupSocketListeners();
     } else {
-      this.pendingNetworkInfo = { roomId, playerId, playerName };
+      this.pendingNetworkInfo = { socket, roomId, playerId, playerName };
     }
+  }
+
+  private setupSocketListeners(): void {
+    if (!this.socket) return;
+
+    const socket = this.socket;
+
+    socket.on("connect", () => {
+      this.connectingText.setText("ルームに参加中...");
+      socket.emit(
+        "room:join",
+        this.roomId!,
+        this.playerName,
+        this.playerId,
+        (result: { ok: boolean; playerId?: string; error?: string }) => {
+          if (result.ok) {
+            this.playerId = result.playerId || this.playerId;
+            this.connectingText.setText("ゲーム状態を待っています...");
+          } else {
+            this.connectingText.setText(`エラー: ${result.error}`);
+          }
+        }
+      );
+    });
+
+    socket.on("room:joined", (_roomId: string, pid: string) => {
+      this.playerId = pid;
+      this.connectingText.setVisible(false);
+      this.stateReceived = false;
+    });
+
+    socket.on("game:state", (snapshot: GameStateSnapshot) => {
+      this.latestState = snapshot;
+      this.stateReceived = true;
+      this.updateStatus();
+    });
+
+    socket.on("game:start", () => {
+      this.connectingText.setVisible(false);
+    });
+
+    socket.on("game:over", () => {
+      this.showGameOver();
+    });
+
+    socket.on("room:updated", (_room: any) => {
+      // Room info updated
+    });
+
+    socket.on("error", (message: string) => {
+      this.connectingText.setText(`エラー: ${message}`);
+    });
+
+    socket.on("disconnect", () => {
+      this.connectingText.setVisible(true);
+      this.connectingText.setText("切断しました。再接続中...");
+      this.stateReceived = false;
+    });
   }
 
   create(): void {
@@ -194,87 +263,12 @@ export class GameScene extends Phaser.Scene {
     if (this.pendingNetworkInfo) {
       const info = this.pendingNetworkInfo;
       this.pendingNetworkInfo = null;
+      this.socket = info.socket;
       this.roomId = info.roomId;
       this.playerId = info.playerId;
       this.playerName = info.playerName;
-      this.connectSocket();
+      this.setupSocketListeners();
     }
-  }
-
-  private connectSocket(): void {
-    if (this.socket) return;
-    if (!this.roomId || !this.playerId) return;
-
-    const url = window.location.origin;
-    this.socket = io(url, {
-      transports: ["websocket", "polling"],
-    });
-
-    this.socket.on("connect", () => {
-      this.connectingText.setText("ルームに参加中...");
-      this.socket!.emit(
-        "room:join",
-        this.roomId!,
-        this.playerName,
-        (result: { ok: boolean; playerId?: string; error?: string }) => {
-          if (result.ok) {
-            this.playerId = result.playerId || this.playerId;
-            this.connectingText.setText("ゲーム状態を待っています...");
-          } else {
-            this.connectingText.setText(`エラー: ${result.error}`);
-          }
-        }
-      );
-    });
-
-    this.socket.on("room:joined", (_roomId: string, pid: string) => {
-      this.playerId = pid;
-      this.connectingText.setVisible(false);
-      this.stateReceived = false;
-    });
-
-    this.socket.on("game:state", (snapshot: GameStateSnapshot) => {
-      this.latestState = snapshot;
-      this.stateReceived = true;
-      this.updateStatus();
-    });
-
-    this.socket.on("game:start", () => {
-      this.connectingText.setVisible(false);
-    });
-
-    this.socket.on("game:over", () => {
-      this.showGameOver();
-    });
-
-    this.socket.on("room:updated", (_room: any) => {
-      // Room info updated
-    });
-
-    this.socket.on("error", (message: string) => {
-      this.connectingText.setText(`エラー: ${message}`);
-    });
-
-    this.socket.on("disconnect", () => {
-      this.connectingText.setVisible(true);
-      this.connectingText.setText("切断しました。再接続中...");
-      this.stateReceived = false;
-    });
-
-    this.socket.on("reconnect", () => {
-      this.connectingText.setText("再接続しました。参加中...");
-      this.socket!.emit(
-        "room:join",
-        this.roomId!,
-        this.playerName,
-        (result: { ok: boolean; playerId?: string; error?: string }) => {
-          if (result.ok) {
-            this.playerId = result.playerId || this.playerId;
-            this.connectingText.setVisible(false);
-          }
-        }
-      );
-    });
   }
 
   private sendInput(type: "move" | "place_bomb", dx?: number, dy?: number): void {
@@ -555,7 +549,6 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, dt: number): void {
     if (this.latestState?.gameOver) {
       if (this.spaceKey.isDown) {
-        this.socket?.disconnect();
         this.scene.stop();
         this.scene.start("TitleScene");
       }

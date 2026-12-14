@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { io, Socket } from "socket.io-client";
+import { useSocket } from "../contexts/SocketContext";
 
 interface RoomWaitProps {
   roomId: string;
@@ -20,20 +20,19 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isHost, setIsHost] = useState(false);
-  const socketRef = useRef<Socket | null>(null);
+  const { socket, isConnected } = useSocket();
+
+  const joinAttemptedRef = useRef(false);
 
   useEffect(() => {
     fetchRoom();
     const interval = setInterval(fetchRoom, 2000);
 
-    // Socket.IO接続：game:startイベントをリッスンして全プレイヤーが同時にゲーム画面へ遷移
-    const socket = io(window.location.origin, {
-      transports: ["websocket", "polling"],
-    });
-    socketRef.current = socket;
+    if (!socket) return;
 
-    socket.on("connect", () => {
-      // 既存のREST API参加プレイヤーとしてルームに参加（重複防止のためplayerIdを明示）
+    // ルームに参加（playerIdを明示して重複防止）
+    if (!joinAttemptedRef.current && isConnected) {
+      joinAttemptedRef.current = true;
       socket.emit(
         "room:join",
         roomId,
@@ -45,7 +44,7 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
           }
         }
       );
-    });
+    }
 
     socket.on("game:start", () => {
       // ホスト以外のプレイヤーも試合開始通知を受け取りゲーム画面へ遷移
@@ -58,10 +57,30 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
 
     return () => {
       clearInterval(interval);
-      socket.disconnect();
-      socketRef.current = null;
+      // ソケットはAppレベルで管理するため、ここで切断しない
+      // イベントリスナーのみ削除
+      socket.off("game:start");
+      socket.off("disconnect");
     };
-  }, [roomId, playerId, playerName]);
+  }, [socket, isConnected, roomId, playerId, playerName]);
+
+  // ソケット接続後、まだ参加していなければroom:joinを送信
+  useEffect(() => {
+    if (socket && isConnected && !joinAttemptedRef.current) {
+      joinAttemptedRef.current = true;
+      socket.emit(
+        "room:join",
+        roomId,
+        playerName,
+        playerId,
+        (result: { ok: boolean; playerId?: string; error?: string }) => {
+          if (!result.ok) {
+            console.error("Room join failed:", result.error);
+          }
+        }
+      );
+    }
+  }, [socket, isConnected, roomId, playerId, playerName]);
 
   async function fetchRoom() {
     try {
@@ -100,7 +119,7 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
       if (!res.ok) throw new Error("Failed to start");
     } catch {
       // REST APIで開始エラーの場合はSocket.IOで送信
-      socketRef.current?.emit("game:start", roomId);
+      socket?.emit("game:start", roomId);
     }
     onStartGame();
   }

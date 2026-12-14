@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import Phaser from "phaser";
+import { useSocket } from "../contexts/SocketContext";
 import { GameScene } from "../scenes/GameScene";
 
 interface GameScreenProps {
@@ -17,6 +18,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
+  const { socket } = useSocket();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -49,7 +51,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     };
   }, []);
 
-  // Pass room and player info to the scene via registry
+  // ソケットとルーム情報をGameSceneに渡す
   useEffect(() => {
     const game = gameRef.current;
     if (!game) return;
@@ -59,8 +61,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
     const tryConnect = () => {
       const scene = game.scene.getScene("GameScene") as GameScene | null;
-      if (scene) {
-        scene.setNetworkInfo(roomId, playerId, playerName);
+      if (scene && socket) {
+        scene.setNetworkInfo(socket, roomId, playerId, playerName);
         return;
       }
       attempts++;
@@ -72,7 +74,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     };
 
     tryConnect();
-  }, [roomId, playerId, playerName]);
+  }, [socket, roomId, playerId, playerName]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
