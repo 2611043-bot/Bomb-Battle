@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { Game } from "../game/Game";
+import { io, Socket } from "socket.io-client";
 import { ItemType, Team } from "../types";
 
 const CELL = 40;
@@ -15,29 +15,95 @@ const COLORS: Record<string, number> = {
   blockLight: 0xa1887f,
 };
 
+interface RemotePlayer {
+  id: string;
+  name: string;
+  team: Team | null;
+  color: string;
+  gridX: number;
+  gridY: number;
+  alive: boolean;
+  bombLimit: number;
+  bombRange: number;
+  speed: number;
+  placedBombs: number;
+}
+
+interface RemoteBomb {
+  id: string;
+  ownerId: string;
+  gridX: number;
+  gridY: number;
+  range: number;
+  timerMs: number;
+}
+
+interface RemoteExplosion {
+  gridX: number;
+  gridY: number;
+  lifeMs: number;
+}
+
+interface RemoteItem {
+  gridX: number;
+  gridY: number;
+  type: ItemType;
+  lifeMs: number;
+}
+
+interface RemoteDestroyingBlock {
+  key: string;
+  item?: ItemType;
+  lifeMs: number;
+}
+
+interface GameStateSnapshot {
+  players: RemotePlayer[];
+  bombs: RemoteBomb[];
+  explosions: RemoteExplosion[];
+  items: RemoteItem[];
+  destroyingBlocks: RemoteDestroyingBlock[];
+  timeRemainingSec: number;
+  gameOver: boolean;
+  winner: string | null;
+  aliveCount: number;
+}
+
 export class GameScene extends Phaser.Scene {
-  private logic!: Game;
+  private socket: Socket | null = null;
+  private roomId: string | null = null;
+  private playerId: string | null = null;
+  private playerName: string = "プレイヤー";
+
+  private latestState: GameStateSnapshot | null = null;
+  private stateReceived = false;
+
   private mapGraphics!: Phaser.GameObjects.Graphics;
   private playerSprites: Map<string, Phaser.GameObjects.Container> = new Map();
   private bombGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
+  private bombTexts: Map<string, Phaser.GameObjects.Text> = new Map();
   private explosionGraphics: Phaser.GameObjects.Graphics[] = [];
   private itemGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
+  private destroyingBlockGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
 
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private spaceKey!: Phaser.Input.Keyboard.Key;
   private moveCooldown = 0;
   private readonly MOVE_INTERVAL = 140;
-  private botTimer = 0;
-  private readonly BOT_INTERVAL = 500;
 
   private timeText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
   private overlay!: Phaser.GameObjects.Container;
-
-  private localPlayerId = "player_1";
+  private connectingText!: Phaser.GameObjects.Text;
 
   constructor() {
     super("GameScene");
+  }
+
+  setNetworkInfo(roomId: string, playerId: string, playerName: string): void {
+    this.roomId = roomId;
+    this.playerId = playerId;
+    this.playerName = playerName;
   }
 
   create(): void {
@@ -45,50 +111,35 @@ export class GameScene extends Phaser.Scene {
       .rectangle(0, 0, this.scale.width, this.scale.height, COLORS.bg)
       .setOrigin(0);
 
-    const offsetX = (this.scale.width - GAME_W) / 2;
-    const offsetY = (this.scale.height - GAME_H) / 2 - 20;
-
-    this.logic = new Game(COLS, ROWS, CELL);
-
-    // Local player + bots
-    this.logic.addPlayer(this.localPlayerId, "You", null, 1, 1);
-    const starts: [number, number][] = [
-      [11, 1],
-      [1, 11],
-      [11, 11],
-    ];
-    const botNames = ["P2", "P3", "P4"];
-    let bi = 0;
-    for (const [x, y] of starts) {
-      const id = `bot_${++bi}`;
-      const team: Team | null = bi % 2 === 0 ? "red" : "blue";
-      this.logic.addPlayer(id, botNames[bi - 1] ?? `P${bi + 1}`, team, x, y);
-    }
-
     this.mapGraphics = this.add.graphics();
-    this.drawMap(offsetX, offsetY);
 
     // UI
-    this.timeText = this.add.text(20, 20, "タイム: 3:00", {
+    this.timeText = this.add.text(20, 20, "タイム: --:--", {
       fontSize: "24px",
       fontFamily: '"Arial", sans-serif',
       color: "#333",
       stroke: "#fff",
       strokeThickness: 4,
     });
-    this.statusText = this.add.text(20, 52, "", {
+    this.statusText = this.add.text(20, 52, "接続中...", {
       fontSize: "18px",
       fontFamily: '"Arial", sans-serif',
       color: "#333",
       stroke: "#fff",
       strokeThickness: 3,
     });
-    this.updateStatus();
 
-    // Input
-    this.cursors = this.input.keyboard!.createCursorKeys();
-    this.spaceKey = this.input.keyboard!.addKey(
-      Phaser.Input.Keyboard.KeyCodes.SPACE
+    // Connecting overlay
+    this.connectingText = this.add.text(0, 0, "サーバーに接続中...", {
+      fontSize: "24px",
+      fontFamily: '"Arial", sans-serif',
+      color: "#fff",
+      stroke: "#000",
+      strokeThickness: 4,
+    });
+    Phaser.Display.Align.In.Center(
+      this.connectingText,
+      this.add.zone(this.scale.width / 2, this.scale.height / 2, 1, 1)
     );
 
     // Game over overlay
@@ -113,78 +164,242 @@ export class GameScene extends Phaser.Scene {
     Phaser.Display.Align.In.Center(hint, this.add.zone(this.scale.width / 2, this.scale.height / 2 + 70, 1, 1));
     this.overlay.add([bgRect, msg, hint]);
     (this.overlay as any).msg = msg;
+
+    // Input
+    this.cursors = this.input.keyboard!.createCursorKeys();
+    this.spaceKey = this.input.keyboard!.addKey(
+      Phaser.Input.Keyboard.KeyCodes.SPACE
+    );
+
+    // Connect to Socket.IO
+    this.connectSocket();
+  }
+
+  private connectSocket(): void {
+    if (!this.roomId || !this.playerId) return;
+
+    const url = window.location.origin;
+    this.socket = io(url, {
+      transports: ["websocket", "polling"],
+    });
+
+    this.socket.on("connect", () => {
+      this.connectingText.setText("ルームに参加中...");
+      this.socket!.emit(
+        "room:join",
+        this.roomId!,
+        this.playerName,
+        (result: { ok: boolean; playerId?: string; error?: string }) => {
+          if (result.ok) {
+            this.playerId = result.playerId || this.playerId;
+            this.connectingText.setText("ゲーム状態を待っています...");
+          } else {
+            this.connectingText.setText(`エラー: ${result.error}`);
+          }
+        }
+      );
+    });
+
+    this.socket.on("room:joined", (_roomId: string, pid: string) => {
+      this.playerId = pid;
+      this.connectingText.setVisible(false);
+      this.stateReceived = false;
+    });
+
+    this.socket.on("game:state", (snapshot: GameStateSnapshot) => {
+      this.latestState = snapshot;
+      this.stateReceived = true;
+      this.updateStatus();
+    });
+
+    this.socket.on("game:start", () => {
+      this.connectingText.setVisible(false);
+    });
+
+    this.socket.on("game:over", () => {
+      this.showGameOver();
+    });
+
+    this.socket.on("room:updated", (_room: any) => {
+      // Room info updated
+    });
+
+    this.socket.on("error", (message: string) => {
+      this.connectingText.setText(`エラー: ${message}`);
+    });
+
+    this.socket.on("disconnect", () => {
+      this.connectingText.setVisible(true);
+      this.connectingText.setText("切断しました。再接続中...");
+      this.stateReceived = false;
+    });
+
+    this.socket.on("reconnect", () => {
+      this.connectingText.setText("再接続しました。参加中...");
+      this.socket!.emit(
+        "room:join",
+        this.roomId!,
+        this.playerName,
+        (result: { ok: boolean; playerId?: string; error?: string }) => {
+          if (result.ok) {
+            this.playerId = result.playerId || this.playerId;
+            this.connectingText.setVisible(false);
+          }
+        }
+      );
+    });
+  }
+
+  private sendInput(type: "move" | "place_bomb", dx?: number, dy?: number): void {
+    if (!this.socket || !this.playerId) return;
+    this.socket.emit("player:input", {
+      type,
+      playerId: this.playerId,
+      ...(dx !== undefined ? { dx } : {}),
+      ...(dy !== undefined ? { dy } : {}),
+    });
   }
 
   private drawMap(ox: number, oy: number): void {
     const g = this.mapGraphics;
     g.clear();
+
+    const destroyingKeys = new Set(
+      this.latestState?.destroyingBlocks.map((b) => b.key) ?? []
+    );
+
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
-        const type = this.logic.map.get(x, y);
         const px = ox + x * CELL;
         const py = oy + y * CELL;
-        if (type === "wall") {
+        const key = `${x},${y}`;
+
+        // Skip blocks being destroyed
+        if (destroyingKeys.has(key)) continue;
+
+        const isWall =
+          x === 0 ||
+          x === COLS - 1 ||
+          y === 0 ||
+          y === ROWS - 1 ||
+          (x % 2 === 0 && y % 2 === 0 && x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1);
+
+        if (isWall) {
           g.fillStyle(COLORS.wall, 1);
           g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 8);
           g.fillStyle(0x3e2723, 1);
           g.fillRoundedRect(px + 6, py + 6, CELL - 12, CELL - 12, 4);
-        } else if (type === "block") {
-          g.fillStyle(COLORS.block, 1);
-          g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 6);
-          g.fillStyle(COLORS.blockLight, 1);
-          g.fillRect(px + 8, py + 8, CELL - 16, 6);
-          g.fillRect(px + 8, py + CELL - 14, CELL - 16, 6);
-          g.fillRect(px + 8, py + 8, 6, CELL - 16);
-          g.fillRect(px + CELL - 14, py + 8, 6, CELL - 16);
+        } else {
+          const isBlock =
+            x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1 && !(x % 2 === 0 && y % 2 === 0);
+          if (isBlock) {
+            g.fillStyle(COLORS.block, 1);
+            g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 6);
+            g.fillStyle(COLORS.blockLight, 1);
+            g.fillRect(px + 8, py + 8, CELL - 16, 6);
+            g.fillRect(px + 8, py + CELL - 14, CELL - 16, 6);
+            g.fillRect(px + 8, py + 8, 6, CELL - 16);
+            g.fillRect(px + CELL - 14, py + 8, 6, CELL - 16);
+          }
         }
       }
     }
   }
 
   private renderEntities(): void {
-    this.playerSprites.forEach((container) => container.destroy());
-    this.playerSprites.clear();
-    this.bombGraphics.forEach((g) => g.destroy());
-    this.bombGraphics.clear();
-    this.explosionGraphics.forEach((g) => g.destroy());
-    this.explosionGraphics = [];
-    this.itemGraphics.forEach((g) => g.destroy());
-    this.itemGraphics.clear();
+    if (!this.stateReceived || !this.latestState) return;
 
     const offsetX = (this.scale.width - GAME_W) / 2;
     const offsetY = (this.scale.height - GAME_H) / 2 - 20;
 
-    for (const player of this.logic.players.values()) {
-      if (!player.alive) continue;
-      const px = offsetX + player.gridX * CELL + CELL / 2;
-      const py = offsetY + player.gridY * CELL + CELL / 2;
+    // Draw static map
+    this.drawMap(offsetX, offsetY);
+
+    // Clear previous entities
+    this.playerSprites.forEach((container) => container.destroy());
+    this.playerSprites.clear();
+    this.bombGraphics.forEach((g) => g.destroy());
+    this.bombGraphics.clear();
+    this.bombTexts.forEach((t) => t.destroy());
+    this.bombTexts.clear();
+    this.explosionGraphics.forEach((g) => g.destroy());
+    this.explosionGraphics = [];
+    this.itemGraphics.forEach((g) => g.destroy());
+    this.itemGraphics.clear();
+    this.destroyingBlockGraphics.forEach((g) => g.destroy());
+    this.destroyingBlockGraphics.clear();
+
+    // Players
+    for (const p of this.latestState.players) {
+      if (!p.alive) continue;
+      const px = offsetX + p.gridX * CELL + CELL / 2;
+      const py = offsetY + p.gridY * CELL + CELL / 2;
+      const isLocal = p.id === this.playerId;
       const container = this.add.container(px, py);
-      const body = this.add.circle(0, 0, CELL / 2 - 6, Phaser.Display.Color.HexStringToColor(player.color).color);
+      const bodyColor = isLocal ? 0xffffff : Phaser.Display.Color.HexStringToColor(p.color).color;
+      const body = this.add.circle(0, 0, CELL / 2 - 6, bodyColor);
       const face = this.add.circle(0, -6, 6, 0xffffff);
       const eyeL = this.add.circle(-4, -8, 2, 0x333);
       const eyeR = this.add.circle(4, -8, 2, 0x333);
       const mouth = this.add.arc(0, 4, 5, 0, Math.PI, false, 0x333);
       container.add([body, face, eyeL, eyeR, mouth]);
       container.setDepth(10);
-      this.playerSprites.set(player.id, container);
+      this.playerSprites.set(p.id, container);
     }
 
-    for (const bomb of this.logic.bombs) {
-      if (bomb.exploded) continue;
-      const px = offsetX + bomb.gridX * CELL + CELL / 2;
-      const py = offsetY + bomb.gridY * CELL + CELL / 2;
+    // Bombs
+    for (const b of this.latestState.bombs) {
+      if (b.timerMs <= 0) continue;
+      const px = offsetX + b.gridX * CELL + CELL / 2;
+      const py = offsetY + b.gridY * CELL + CELL / 2;
       const g = this.add.graphics();
+
+      const remainingSec = Math.ceil(b.timerMs / 1000);
+      const isCritical = b.timerMs < 1000;
+      const isDanger = b.timerMs < 500;
+      const flash = isCritical && (Date.now() % (isDanger ? 150 : 300)) < (isDanger ? 75 : 150);
+
       g.fillStyle(0x222, 1);
       g.fillCircle(0, 0, CELL / 2 - 6);
+
+      const bombText = this.add.text(0, 0, remainingSec.toString(), {
+        fontSize: "14px",
+        fontFamily: '"Arial", sans-serif',
+        color: "#fff",
+        stroke: "#000",
+        strokeThickness: 4,
+      });
+      bombText.setOrigin(0.5);
+      bombText.setPosition(px, py + 2);
+      bombText.setDepth(11);
+      this.bombTexts.set(b.id, bombText);
+
+      if (isCritical) {
+        g.fillStyle(flash ? 0xff4422 : 0x660000, 0.8);
+        g.fillCircle(0, 0, CELL / 2 - 8);
+      }
+
       g.fillStyle(0xffe66d, 1);
       g.fillRect(-2, -CELL / 2 + 2, 4, CELL / 2 - 4);
       g.fillCircle(-2, -CELL / 2 + 2, 3);
+
+      if (isDanger && Date.now() % 100 < 30) {
+        g.fillStyle(0xffcc00, 1);
+        g.fillCircle(
+          (Math.random() - 0.5) * 10,
+          -CELL / 2 + (Math.random() - 0.5) * 10,
+          2
+        );
+      }
+
       g.setPosition(px, py);
       g.setDepth(10);
-      this.bombGraphics.set(bomb.id, g);
+      this.bombGraphics.set(b.id, g);
     }
 
-    for (const ex of this.logic.explosions) {
+    // Explosions
+    for (const ex of this.latestState.explosions) {
+      if (ex.lifeMs <= 0) continue;
       const g = this.add.graphics();
       const alpha = Math.min(1, ex.lifeMs / 300);
       g.fillStyle(0xff4422, alpha);
@@ -205,12 +420,13 @@ export class GameScene extends Phaser.Scene {
       this.explosionGraphics.push(g);
     }
 
+    // Items
     const itemColors: Record<ItemType, number> = {
       bombup: 0x4ecdc4,
       rangeup: 0xffe66d,
       speedup: 0xff6b6b,
     };
-    for (const item of this.logic.items) {
+    for (const item of this.latestState.items) {
       const key = `${item.gridX},${item.gridY}`;
       if (this.itemGraphics.has(key)) continue;
       const px = offsetX + item.gridX * CELL + CELL / 2;
@@ -224,25 +440,55 @@ export class GameScene extends Phaser.Scene {
       g.setDepth(12);
       this.itemGraphics.set(key, g);
     }
+
+    // Destroying blocks
+    for (const block of this.latestState.destroyingBlocks) {
+      if (block.lifeMs <= 0) continue;
+      const [x, y] = block.key.split(",").map(Number);
+      const progress = 1 - block.lifeMs / 400;
+      const px = offsetX + x * CELL + CELL / 2;
+      const py = offsetY + y * CELL + CELL / 2;
+
+      const g = this.add.graphics();
+      g.fillStyle(0xffcc00, 1 - progress);
+      g.fillRoundedRect(px + 4, py + 4, CELL - 8, CELL - 8, 6 - progress * 4);
+
+      for (let i = 0; i < 4; i++) {
+        const angle = (progress * Math.PI * 2) + (i * Math.PI / 2);
+        const dist = progress * 12;
+        g.fillStyle(0x8d6e63, 1 - progress);
+        g.fillRect(px + Math.cos(angle) * dist - 2, py + Math.sin(angle) * dist - 2, 4, 4);
+      }
+
+      g.fillStyle(0x999, (1 - progress) * 0.6);
+      g.fillCircle(px, py - CELL / 4, progress * 8);
+
+      g.setDepth(15);
+      this.destroyingBlockGraphics.set(block.key, g);
+    }
   }
 
   private updateStatus(): void {
-    const status = this.logic.status();
-    const m = Math.floor(status.timeRemainingSec / 60)
-      .toString()
-      .padStart(2, "0");
-    const s = (status.timeRemainingSec % 60).toString().padStart(2, "0");
+    if (!this.latestState) {
+      this.timeText.setText("タイム: --:--");
+      this.statusText.setText("接続中...");
+      return;
+    }
+
+    const { timeRemainingSec, aliveCount } = this.latestState;
+    const m = Math.floor(timeRemainingSec / 60).toString().padStart(2, "0");
+    const s = (timeRemainingSec % 60).toString().padStart(2, "0");
     this.timeText.setText(`タイム: ${m}:${s}`);
 
-    const aliveCount = status.aliveCount;
-    this.statusText.setText(`残プレイヤー: ${aliveCount} / ${this.logic.players.size}`);
+    const totalPlayers = this.latestState.players.length;
+    this.statusText.setText(`残プレイヤー: ${aliveCount} / ${totalPlayers}`);
   }
 
   showGameOver(): void {
     if ((this.overlay as any).msg) {
       const msg = (this.overlay as any).msg;
-      if (this.logic.winner) {
-        const winner = this.logic.players.get(this.logic.winner);
+      if (this.latestState?.winner) {
+        const winner = this.latestState.players.find((p) => p.id === this.latestState!.winner);
         msg.setText(winner ? `${winner.name} の勝利！` : "勝利！");
       } else {
         msg.setText("時間切れ！引き分け");
@@ -253,8 +499,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(_time: number, dt: number): void {
-    if (this.logic.gameOver) {
+    if (this.latestState?.gameOver) {
       if (this.spaceKey.isDown) {
+        this.socket?.disconnect();
         this.scene.stop();
         this.scene.start("TitleScene");
       }
@@ -264,41 +511,26 @@ export class GameScene extends Phaser.Scene {
     this.moveCooldown -= dt;
     if (this.moveCooldown <= 0) {
       let moved = false;
-      if (this.cursors.left.isDown)
-        moved = this.logic.movePlayer(this.localPlayerId, -1, 0);
-      else if (this.cursors.right.isDown)
-        moved = this.logic.movePlayer(this.localPlayerId, 1, 0);
-      else if (this.cursors.up.isDown)
-        moved = this.logic.movePlayer(this.localPlayerId, 0, -1);
-      else if (this.cursors.down.isDown)
-        moved = this.logic.movePlayer(this.localPlayerId, 0, 1);
+      if (this.cursors.left.isDown) {
+        this.sendInput("move", -1, 0);
+        moved = true;
+      } else if (this.cursors.right.isDown) {
+        this.sendInput("move", 1, 0);
+        moved = true;
+      } else if (this.cursors.up.isDown) {
+        this.sendInput("move", 0, -1);
+        moved = true;
+      } else if (this.cursors.down.isDown) {
+        this.sendInput("move", 0, 1);
+        moved = true;
+      }
       if (moved) this.moveCooldown = this.MOVE_INTERVAL;
     }
 
     if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
-      this.logic.placeBomb(this.localPlayerId);
+      this.sendInput("place_bomb");
     }
 
-    this.botTimer -= dt;
-    if (this.botTimer <= 0) {
-      const bots = Array.from(this.logic.players.values()).filter(
-        (p) => p.id !== this.localPlayerId && p.alive
-      );
-      for (const bot of bots) {
-        const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-        const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
-        this.logic.movePlayer(bot.id, dx, dy);
-        if (Math.random() < 0.15) this.logic.placeBomb(bot.id);
-      }
-      this.botTimer = this.BOT_INTERVAL;
-    }
-
-    this.logic.update(dt);
     this.renderEntities();
-    this.updateStatus();
-
-    if (this.logic.gameOver) {
-      this.showGameOver();
-    }
   }
 }

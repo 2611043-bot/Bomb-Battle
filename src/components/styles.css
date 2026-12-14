@@ -120,6 +120,140 @@
   margin-bottom: 6px;
 }
 
+.room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.room-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fff;
+  border: 3px solid #ff4422;
+  border-radius: 12px;
+  padding: 14px 20px;
+  box-shadow: 0 4px 0 rgba(0,0,0,0.15);
+}
+
+.room-info {
+  display: flex;
+  gap: 12px;
+  flex: 1;
+}
+
+.room-name {
+  font-weight: 800;
+  color: #333;
+}
+
+.room-mode {
+  font-size: 0.85rem;
+  color: #666;
+  background: #f0f0f0;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.room-count {
+  font-size: 0.85rem;
+  color: #666;
+  background: #f0f0f0;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.empty-text {
+  color: #666;
+  margin-top: 20px;
+}
+
+.create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-field label {
+  font-weight: 700;
+  color: #333;
+  font-size: 0.95rem;
+}
+
+.form-field input,
+.form-field select {
+  padding: 10px 14px;
+  font-size: 1rem;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-family: inherit;
+  background: #fff;
+}
+
+.form-field input:focus,
+.form-field select:focus {
+  outline: none;
+  border-color: #ff4422;
+}
+
+.radio-group {
+  display: flex;
+  gap: 16px;
+}
+
+.radio-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: #333;
+  cursor: pointer;
+}
+
+.player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.player-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #fff;
+  border: 2px solid #ffe66d;
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+
+.player-item.host {
+  border-color: #ff4422;
+}
+
+.player-name {
+  color: #333;
+  font-weight: 700;
+}
+
+.host-badge {
+  background: #ff4422;
+  color: #fff;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 800;
+}
+
 @keyframes float {
   0%, 100% { transform: translateY(0) scale(1); opacity: 0.6; }
   50% { transform: translateY(-20px) scale(1.1); opacity: 0.9; }

@@ -1,0 +1,151 @@
+import { useState, useEffect } from "react";
+
+interface RoomWaitProps {
+  roomId: string;
+  playerId: string;
+  onBack: () => void;
+  onStartGame: () => void;
+}
+
+export const RoomWait: React.FC<RoomWaitProps> = ({
+  roomId,
+  playerId,
+  onBack,
+  onStartGame,
+}) => {
+  const [room, setRoom] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isHost, setIsHost] = useState(false);
+
+  useEffect(() => {
+    fetchRoom();
+    const interval = setInterval(fetchRoom, 2000);
+    return () => clearInterval(interval);
+  }, [roomId]);
+
+  async function fetchRoom() {
+    try {
+      const res = await fetch(`/api/rooms/${roomId}`);
+      if (!res.ok) throw new Error("Failed to fetch room");
+      const data = await res.json();
+      setRoom(data);
+      setIsHost(data.players.some((p: any) => p.id === playerId && p.isHost));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unknown error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLeave() {
+    try {
+      await fetch(`/api/rooms/${roomId}/leave`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId }),
+      });
+    } catch {
+      // ignore
+    }
+    onBack();
+  }
+
+  async function handleStart() {
+    try {
+      const res = await fetch(`/api/rooms/${roomId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start" }),
+      });
+      if (!res.ok) throw new Error("Failed to start");
+    } catch {
+      // ignore - start game anyway for local testing
+    }
+    onStartGame();
+  }
+
+  if (loading) {
+    return (
+      <div className="title">
+        <div className="title-content">
+          <h1 className="title-text">BOMB BATTLE</h1>
+          <p>ルームを読み込み中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!room) {
+    return (
+      <div className="title">
+        <div className="title-content">
+          <h1 className="title-text">BOMB BATTLE</h1>
+          <p>ルームが見つかりません</p>
+          <button className="btn btn-outline" onClick={onBack}>
+            戻る
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="title">
+      <div className="title-bg">
+        <div className="bubble" style={{ left: "10%", top: "20%", width: "60px", height: "60px", animationDelay: "0s" }} />
+        <div className="bubble" style={{ left: "20%", top: "60%", width: "40px", height: "40px", animationDelay: "1s" }} />
+        <div className="bubble" style={{ left: "70%", top: "10%", width: "50px", height: "50px", animationDelay: "2s" }} />
+        <div className="bubble" style={{ left: "80%", top: "70%", width: "30px", height: "30px", animationDelay: "1.5s" }} />
+        <div className="bubble" style={{ left: "50%", top: "40%", width: "45px", height: "45px", animationDelay: "0.5s" }} />
+      </div>
+
+      <div className="title-content">
+        <h1 className="title-text">BOMB BATTLE</h1>
+        <p className="title-subtitle">ルーム待機中</p>
+
+        {error && (
+          <div className="rules-card" style={{ borderColor: "#ff4422" }}>
+            <p style={{ color: "#ff4422", margin: 0 }}>{error}</p>
+          </div>
+        )}
+
+        <div className="room-card">
+          <div className="room-info">
+            <span className="room-name">{room.name}</span>
+            <span className="room-mode">
+              {room.mode === "team" ? "チーム戦" : "個人戦"}
+            </span>
+            <span className="room-count">
+              {room.players.length} / {room.maxPlayers}
+            </span>
+          </div>
+        </div>
+
+        <h3 style={{ color: "#333", margin: "20px 0 10px 0" }}>参加プレイヤー</h3>
+        <div className="player-list">
+          {room.players.map((p: any) => (
+            <div
+              key={p.id}
+              className={`player-item ${p.isHost ? "host" : ""}`}
+            >
+              <span className="player-name">{p.name}</span>
+              {p.isHost && <span className="host-badge">ホスト</span>}
+            </div>
+          ))}
+        </div>
+
+        <div className="button-group">
+          <button className="btn btn-outline" onClick={handleLeave}>
+            ルームを退出
+          </button>
+          {isHost && (
+            <button className="btn btn-primary" onClick={handleStart}>
+              試合開始
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -7,6 +7,7 @@ const BOMB_TIMER_MS = 3000;
 const EXPLOSION_LIFE_MS = 500;
 const ITEM_LIFE_MS = 10000;
 const TIME_LIMIT_SEC = 180;
+const BLOCK_DESTROY_LIFE_MS = 400;
 
 const PLAYER_COLORS: string[] = ["#ff6b6b", "#4ecdc4", "#45b7d1", "#ffe66d"];
 
@@ -24,6 +25,7 @@ export class Game {
   readonly bombs: Bomb[] = [];
   explosions: Explosion[] = [];
   items: Item[] = [];
+  destroyingBlocks: Map<string, { item?: ItemType; lifeMs: number }> = new Map();
   timeRemainingSec: number;
   gameOver = false;
   winner: string | null = null;
@@ -115,11 +117,15 @@ export class Game {
           lifeMs: ITEM_LIFE_MS,
         });
       }
+      this.destroyingBlocks.set(`${cell.x},${cell.y}`, {
+        item: dropped ?? undefined,
+        lifeMs: BLOCK_DESTROY_LIFE_MS,
+      });
       this.hitPlayers(cell.x, cell.y);
     }
   }
 
-  private explosionCells(cx: number, cy: number, range: number): { x: number; y: number }[] {
+  public explosionCells(cx: number, cy: number, range: number): { x: number; y: number }[] {
     const cells: { x: number; y: number }[] = [{ x: cx, y: cy }];
     const dirs: [number, number][] = [
       [1, 0],
@@ -218,6 +224,14 @@ export class Game {
       this.items[i].lifeMs -= dtMs;
       if (this.items[i].lifeMs <= 0) {
         this.items.splice(i, 1);
+      }
+    }
+
+    // Destroying block life
+    for (const [key, block] of this.destroyingBlocks) {
+      block.lifeMs -= dtMs;
+      if (block.lifeMs <= 0) {
+        this.destroyingBlocks.delete(key);
       }
     }
 

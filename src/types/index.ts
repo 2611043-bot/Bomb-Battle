@@ -49,3 +49,33 @@ export interface GameStatus {
   winner: string | null;
   aliveCount: number;
 }
+
+export type GameMode = "individual" | "team";
+
+export interface RoomPlayer {
+  id: string;
+  name: string;
+  team: Team | null;
+  color: string;
+  isHost: boolean;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  mode: GameMode;
+  maxPlayers: number;
+  players: RoomPlayer[];
+  createdAt: number;
+}
+
+export interface CreateRoomRequest {
+  name: string;
+  mode: GameMode;
+  maxPlayers: number;
+  playerName: string;
+}
+
+export interface JoinRoomRequest {
+  playerName: string;
+}

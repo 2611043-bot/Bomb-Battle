@@ -1,6 +1,655 @@
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
+import { createServer } from "http";
+import { Server as IOServer } from "socket.io";
+import { v4 as uuidv4 } from "uuid";
+
+// ===== ゲームロジック (プレーンJavaScript) =====
+
+const BOMB_TIMER_MS = 3000;
+const EXPLOSION_LIFE_MS = 500;
+const ITEM_LIFE_MS = 10000;
+const TIME_LIMIT_SEC = 180;
+const BLOCK_DESTROY_LIFE_MS = 400;
+const ITEM_CHANCE = 0.25;
+
+const PLAYER_COLORS = ["#ff6b6b", "#4ecdc4", "#45b7d1", "#ffe66d"];
+
+let entityIdCounter = 0;
+function nextId() {
+  return `entity_${++entityIdCounter}`;
+}
+
+class GridMap {
+  constructor(cols, rows) {
+    this.cols = cols;
+    this.rows = rows;
+    this.cells = Array.from({ length: rows }, () =>
+      Array.from({ length: cols }, () => "empty")
+    );
+    this.items = new Map();
+  }
+
+  get(x, y) {
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.rows) return null;
+    return this.cells[y][x];
+  }
+
+  set(x, y, type) {
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.rows) return;
+    this.cells[y][x] = type;
+  }
+
+  isPassable(x, y) {
+    return this.get(x, y) === "empty";
+  }
+
+  isDestructible(x, y) {
+    return this.get(x, y) === "block";
+  }
+
+  destroyBlock(x, y) {
+    if (!this.isDestructible(x, y)) return null;
+    this.set(x, y, "empty");
+    if (Math.random() < ITEM_CHANCE) {
+      const types = ["bombup", "rangeup", "speedup"];
+      const type = types[Math.floor(Math.random() * types.length)];
+      this.items.set(`${x},${y}`, type);
+      return type;
+    }
+    return null;
+  }
+
+  generate() {
+    const { cols, rows } = this;
+    for (let x = 0; x < cols; x++) {
+      this.set(x, 0, "wall");
+      this.set(x, rows - 1, "wall");
+    }
+    for (let y = 0; y < rows; y++) {
+      this.set(0, y, "wall");
+      this.set(cols - 1, y, "wall");
+    }
+    for (let y = 2; y < rows - 1; y += 2) {
+      for (let x = 2; x < cols - 1; x += 2) {
+        this.set(x, y, "wall");
+      }
+    }
+    for (let y = 1; y < rows - 1; y++) {
+      for (let x = 1; x < cols - 1; x++) {
+        if (this.get(x, y) === "empty") {
+          this.set(x, y, "block");
+        }
+      }
+    }
+    const clearZones = [
+      [1, 1], [2, 1], [1, 2],
+      [cols - 2, 1], [cols - 3, 1], [cols - 2, 2],
+      [1, rows - 2], [2, rows - 2], [1, rows - 3],
+      [cols - 2, rows - 2], [cols - 3, rows - 2], [cols - 2, rows - 3],
+    ];
+    for (const [x, y] of clearZones) {
+      this.set(x, y, "empty");
+      this.items.delete(`${x},${y}`);
+    }
+  }
+}
+
+class Player {
+  constructor({ id, name, team, color, startX, startY }) {
+    this.id = id;
+    this.name = name;
+    this.team = team || null;
+    this.color = color;
+    this.gridX = startX;
+    this.gridY = startY;
+    this.alive = true;
+    this.bombLimit = 1;
+    this.bombRange = 2;
+    this.speed = 1;
+    this.placedBombs = 0;
+  }
+
+  kill() { this.alive = false; }
+  canPlaceBomb() { return this.placedBombs < this.bombLimit; }
+}
+
+class Bomb {
+  constructor({ id, ownerId, x, y, range, timerMs }) {
+    this.id = id;
+    this.ownerId = ownerId;
+    this.gridX = x;
+    this.gridY = y;
+    this.range = range;
+    this.timerMs = timerMs ?? BOMB_TIMER_MS;
+    this.exploded = false;
+  }
+}
+
+class Game {
+  constructor(cols = 13, rows = 13, cellSize = 40, timeLimitSec = TIME_LIMIT_SEC) {
+    this.cols = cols;
+    this.rows = rows;
+    this.cellSize = cellSize;
+    this.map = new GridMap(cols, rows);
+    this.map.generate();
+    this.timeRemainingSec = timeLimitSec;
+    this.players = new Map();
+    this.bombs = [];
+    this.explosions = [];
+    this.items = [];
+    this.destroyingBlocks = new Map();
+    this.gameOver = false;
+    this.winner = null;
+    this._timeAccumulator = 0;
+  }
+
+  addPlayer(id, name, team, startX, startY) {
+    const color = PLAYER_COLORS[this.players.size % PLAYER_COLORS.length];
+    const player = new Player({ id, name, team, color, startX, startY });
+    this.players.set(id, player);
+    return player;
+  }
+
+  removePlayer(id) {
+    this.players.delete(id);
+  }
+
+  placeBomb(playerId) {
+    const player = this.players.get(playerId);
+    if (!player || !player.alive) return null;
+    if (!player.canPlaceBomb()) return null;
+    if (this.map.get(player.gridX, player.gridY) !== "empty") return null;
+    const hasBomb = this.bombs.some(
+      (b) => !b.exploded && b.gridX === player.gridX && b.gridY === player.gridY
+    );
+    if (hasBomb) return null;
+    const bomb = new Bomb({
+      id: nextId(),
+      ownerId: playerId,
+      x: player.gridX,
+      y: player.gridY,
+      range: player.bombRange,
+      timerMs: BOMB_TIMER_MS,
+    });
+    this.bombs.push(bomb);
+    player.placedBombs += 1;
+    return bomb;
+  }
+
+  movePlayer(playerId, dx, dy) {
+    const player = this.players.get(playerId);
+    if (!player || !player.alive) return false;
+    const nx = player.gridX + dx;
+    const ny = player.gridY + dy;
+    if (!this.map.isPassable(nx, ny)) return false;
+    const occupied = this.bombs.some(
+      (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+    );
+    if (occupied) return false;
+    const other = Array.from(this.players.values()).find(
+      (p) => p.id !== playerId && p.alive && p.gridX === nx && p.gridY === ny
+    );
+    if (other) return false;
+    player.gridX = nx;
+    player.gridY = ny;
+    return true;
+  }
+
+  explosionCells(cx, cy, range) {
+    const cells = [{ x: cx, y: cy }];
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (const [dx, dy] of dirs) {
+      for (let step = 1; step <= range; step++) {
+        const x = cx + dx * step;
+        const y = cy + dy * step;
+        const cell = this.map.get(x, y);
+        if (cell === null) break;
+        cells.push({ x, y });
+        if (cell === "wall") break;
+      }
+    }
+    return cells;
+  }
+
+  explodeBomb(bomb) {
+    bomb.exploded = true;
+    const owner = this.players.get(bomb.ownerId);
+    if (owner) owner.placedBombs = Math.max(0, owner.placedBombs - 1);
+    const cells = this.explosionCells(bomb.gridX, bomb.gridY, bomb.range);
+    for (const cell of cells) {
+      this.explosions.push({ gridX: cell.x, gridY: cell.y, lifeMs: EXPLOSION_LIFE_MS });
+      const dropped = this.map.destroyBlock(cell.x, cell.y);
+      if (dropped) {
+        this.items.push({
+          gridX: cell.x,
+          gridY: cell.y,
+          type: dropped,
+          lifeMs: ITEM_LIFE_MS,
+        });
+      }
+      this.destroyingBlocks.set(`${cell.x},${cell.y}`, {
+        item: dropped ?? undefined,
+        lifeMs: BLOCK_DESTROY_LIFE_MS,
+      });
+      this.hitPlayers(cell.x, cell.y);
+    }
+  }
+
+  hitPlayers(x, y) {
+    for (const player of this.players.values()) {
+      if (!player.alive) continue;
+      if (player.gridX === x && player.gridY === y) {
+        player.kill();
+      }
+    }
+  }
+
+  collectItems() {
+    for (const player of this.players.values()) {
+      if (!player.alive) continue;
+      for (let i = this.items.length - 1; i >= 0; i--) {
+        const item = this.items[i];
+        if (item.gridX === player.gridX && item.gridY === player.gridY) {
+          this.applyItem(player, item.type);
+          this.items.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  applyItem(player, type) {
+    if (type === "bombup") player.bombLimit += 1;
+    else if (type === "rangeup") player.bombRange += 1;
+    else if (type === "speedup") player.speed += 1;
+  }
+
+  checkGameOver() {
+    if (this.gameOver) return;
+    const alive = Array.from(this.players.values()).filter((p) => p.alive);
+    if (alive.length <= 1) {
+      this.gameOver = true;
+      this.winner = alive.length === 1 ? alive[0].id : null;
+    }
+  }
+
+  update(dtMs) {
+    if (this.gameOver) return;
+    this._timeAccumulator += dtMs;
+    while (this._timeAccumulator >= 1000) {
+      this._timeAccumulator -= 1000;
+      if (this.timeRemainingSec > 0) this.timeRemainingSec -= 1;
+      if (this.timeRemainingSec <= 0) {
+        this.timeRemainingSec = 0;
+        const alive = Array.from(this.players.values()).filter((p) => p.alive);
+        if (alive.length > 1) {
+          this.gameOver = true;
+          this.winner = null;
+        }
+      }
+    }
+    for (let i = this.bombs.length - 1; i >= 0; i--) {
+      const bomb = this.bombs[i];
+      if (bomb.exploded) continue;
+      bomb.timerMs -= dtMs;
+      if (bomb.timerMs <= 0) {
+        this.explodeBomb(bomb);
+      }
+    }
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      this.explosions[i].lifeMs -= dtMs;
+      if (this.explosions[i].lifeMs <= 0) {
+        this.explosions.splice(i, 1);
+      }
+    }
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      this.items[i].lifeMs -= dtMs;
+      if (this.items[i].lifeMs <= 0) {
+        this.items.splice(i, 1);
+      }
+    }
+    for (const [key, block] of this.destroyingBlocks) {
+      block.lifeMs -= dtMs;
+      if (block.lifeMs <= 0) {
+        this.destroyingBlocks.delete(key);
+      }
+    }
+    this.collectItems();
+    this.checkGameOver();
+  }
+
+  status() {
+    const alive = Array.from(this.players.values()).filter((p) => p.alive);
+    return {
+      timeRemainingSec: this.timeRemainingSec,
+      gameOver: this.gameOver,
+      winner: this.winner,
+      aliveCount: alive.length,
+    };
+  }
+}
+
+// ===== AI (プレーンJavaScript) =====
+
+const DIFFICULTY_PARAMS = {
+  EASY: {
+    visionRange: 3,
+    trackTimeLimitMs: 2000,
+    decisionIntervalMs: 900,
+    bombCooldownMs: 5000,
+    avoidDangerChance: 60,
+    seekItemChance: 30,
+    chaseChance: 20,
+  },
+  NORMAL: {
+    visionRange: 5,
+    trackTimeLimitMs: 4000,
+    decisionIntervalMs: 600,
+    bombCooldownMs: 3500,
+    avoidDangerChance: 80,
+    seekItemChance: 50,
+    chaseChance: 40,
+  },
+  HARD: {
+    visionRange: 7,
+    trackTimeLimitMs: 6000,
+    decisionIntervalMs: 400,
+    bombCooldownMs: 2500,
+    avoidDangerChance: 95,
+    seekItemChance: 70,
+    chaseChance: 60,
+  },
+};
+
+class BotAI {
+  constructor(playerId, difficulty = "NORMAL") {
+    this.playerId = playerId;
+    this.difficulty = difficulty;
+    this.params = DIFFICULTY_PARAMS[difficulty];
+    this.state = "WANDER";
+    this.target = null;
+    this.lastDecisionMs = 0;
+    this.bombCooldownMs = 0;
+    this.stuckCounter = 0;
+    this.lastX = 0;
+    this.lastY = 0;
+  }
+
+  update(game, dtMs) {
+    const player = game.players.get(this.playerId);
+    if (!player || !player.alive) return {};
+
+    this.lastDecisionMs += dtMs;
+    this.bombCooldownMs = Math.max(0, this.bombCooldownMs - dtMs);
+
+    const escape = this.tryEscape(game, player);
+    if (escape) return escape;
+
+    if (this.lastDecisionMs < this.params.decisionIntervalMs) return {};
+    this.lastDecisionMs = 0;
+
+    const nowMs = Date.now();
+    if (this.target && this.target.type === "player") {
+      const targetPlayer = game.players.get(this.target.id);
+      if (!targetPlayer || !targetPlayer.alive) {
+        this.target = null;
+      } else if (
+        nowMs - this.target.setAtMs > this.params.trackTimeLimitMs
+      ) {
+        this.target = null;
+      } else if (
+        Math.abs(targetPlayer.gridX - this.target.x) > 1 ||
+        Math.abs(targetPlayer.gridY - this.target.y) > 1
+      ) {
+        this.target = null;
+      }
+    }
+
+    this.decideState(game, player, nowMs);
+    return this.executeState(game, player);
+  }
+
+  tryEscape(game, player) {
+    const dangerBombs = game.bombs.filter(
+      (b) => !b.exploded && b.timerMs < 1500
+    );
+    for (const bomb of dangerBombs) {
+      const cells = game.explosionCells(bomb.gridX, bomb.gridY, bomb.range);
+      if (cells.some((c) => c.x === player.gridX && c.y === player.gridY)) {
+        const escapeDir = this.findEscapeDirection(game, player, bomb);
+        if (escapeDir) {
+          this.state = "ESCAPE";
+          return { move: escapeDir };
+        }
+      }
+    }
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    for (const [dx, dy] of dirs) {
+      const nx = player.gridX + dx;
+      const ny = player.gridY + dy;
+      if (!game.map.isPassable(nx, ny)) continue;
+      const willBeDanger = game.bombs.some((b) => {
+        if (b.exploded) return false;
+        const cells = game.explosionCells(b.gridX, b.gridY, b.range);
+        return cells.some((c) => c.x === nx && c.y === ny);
+      });
+      if (willBeDanger && Math.random() * 100 < this.params.avoidDangerChance) {
+        this.state = "ESCAPE";
+        return { move: [dx, dy] };
+      }
+    }
+    return null;
+  }
+
+  findEscapeDirection(game, player, bomb) {
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    const dangerCells = new Set(
+      game.explosionCells(bomb.gridX, bomb.gridY, bomb.range).map((c) => `${c.x},${c.y}`)
+    );
+    const safe = [];
+    for (const [dx, dy] of dirs) {
+      const nx = player.gridX + dx;
+      const ny = player.gridY + dy;
+      if (!game.map.isPassable(nx, ny)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      if (!dangerCells.has(`${nx},${ny}`)) {
+        safe.push([dx, dy]);
+      }
+    }
+    if (safe.length === 0) return null;
+    return safe[Math.floor(Math.random() * safe.length)];
+  }
+
+  decideState(game, player, nowMs) {
+    let nearestItem = null;
+    let nearestDist = Infinity;
+    for (const item of game.items) {
+      const dist = Math.abs(item.gridX - player.gridX) + Math.abs(item.gridY - player.gridY);
+      if (dist <= this.params.visionRange && dist < nearestDist) {
+        nearestDist = dist;
+        nearestItem = item;
+      }
+    }
+    if (nearestItem && Math.random() * 100 < this.params.seekItemChance) {
+      this.state = "SEEK_ITEM";
+      this.target = { type: "item", x: nearestItem.gridX, y: nearestItem.gridY, setAtMs: nowMs };
+      return;
+    }
+    let nearestPlayer = null;
+    nearestDist = Infinity;
+    for (const p of game.players.values()) {
+      if (p.id === this.playerId || !p.alive) continue;
+      const dist = Math.abs(p.gridX - player.gridX) + Math.abs(p.gridY - player.gridY);
+      if (dist <= this.params.visionRange && dist < nearestDist) {
+        nearestDist = dist;
+        nearestPlayer = p;
+      }
+    }
+    if (nearestPlayer && Math.random() * 100 < this.params.chaseChance) {
+      this.state = "CHASE";
+      this.target = { type: "player", id: nearestPlayer.id, x: nearestPlayer.gridX, y: nearestPlayer.gridY, setAtMs: nowMs };
+      return;
+    }
+    this.state = "WANDER";
+    this.target = null;
+  }
+
+  executeState(game, player) {
+    switch (this.state) {
+      case "ESCAPE": return this.doEscape(game, player);
+      case "SEEK_ITEM": return this.doSeekItem(game, player);
+      case "CHASE": return this.doChase(game, player);
+      default: return this.doWander(game, player);
+    }
+  }
+
+  doEscape(game, player) {
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    const dangerCells = new Set();
+    for (const bomb of game.bombs) {
+      if (bomb.exploded) continue;
+      for (const c of game.explosionCells(bomb.gridX, bomb.gridY, bomb.range)) {
+        dangerCells.add(`${c.x},${c.y}`);
+      }
+    }
+    const safe = [];
+    for (const [dx, dy] of dirs) {
+      const nx = player.gridX + dx;
+      const ny = player.gridY + dy;
+      if (!game.map.isPassable(nx, ny)) continue;
+      if (dangerCells.has(`${nx},${ny}`)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      safe.push([dx, dy]);
+    }
+    if (safe.length > 0) {
+      return { move: safe[Math.floor(Math.random() * safe.length)] };
+    }
+    return {};
+  }
+
+  doSeekItem(game, player) {
+    if (!this.target || this.target.type !== "item") return this.doWander(game, player);
+    const item = game.items.find(
+      (i) => i.gridX === this.target.x && i.gridY === this.target.y
+    );
+    if (!item) return this.doWander(game, player);
+    return this.moveToward(game, player, item.gridX, item.gridY);
+  }
+
+  doChase(game, player) {
+    if (!this.target || this.target.type !== "player") return this.doWander(game, player);
+    const targetPlayer = game.players.get(this.target.id);
+    if (!targetPlayer || !targetPlayer.alive) return this.doWander(game, player);
+    this.target.x = targetPlayer.gridX;
+    this.target.y = targetPlayer.gridY;
+    const dist = Math.abs(player.gridX - targetPlayer.gridX) + Math.abs(player.gridY - targetPlayer.gridY);
+    if (dist <= 2 && this.bombCooldownMs <= 0 && player.canPlaceBomb()) {
+      const escapeExists = this.hasEscapeRoute(game, player);
+      if (escapeExists && Math.random() * 100 < 50) {
+        this.bombCooldownMs = this.params.bombCooldownMs;
+        return { placeBomb: true };
+      }
+    }
+    return this.moveToward(game, player, targetPlayer.gridX, targetPlayer.gridY);
+  }
+
+  doWander(game, player) {
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    if (player.gridX === this.lastX && player.gridY === this.lastY) {
+      this.stuckCounter++;
+    } else {
+      this.stuckCounter = 0;
+    }
+    this.lastX = player.gridX;
+    this.lastY = player.gridY;
+    const shuffled = [...dirs].sort(() => Math.random() - 0.5);
+    for (const [dx, dy] of shuffled) {
+      const nx = player.gridX + dx;
+      const ny = player.gridY + dy;
+      if (!game.map.isPassable(nx, ny)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      return { move: [dx, dy] };
+    }
+    return {};
+  }
+
+  moveToward(game, player, tx, ty) {
+    const dx = tx - player.gridX;
+    const dy = ty - player.gridY;
+    const tryXFirst = Math.random() < 0.5;
+    const candidates = [];
+    if (tryXFirst) {
+      if (dx !== 0) candidates.push([Math.sign(dx), 0]);
+      if (dy !== 0) candidates.push([0, Math.sign(dy)]);
+    } else {
+      if (dy !== 0) candidates.push([0, Math.sign(dy)]);
+      if (dx !== 0) candidates.push([Math.sign(dx), 0]);
+    }
+    for (const [mx, my] of candidates) {
+      const nx = player.gridX + mx;
+      const ny = player.gridY + my;
+      if (!game.map.isPassable(nx, ny)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      return { move: [mx, my] };
+    }
+    return this.doWander(game, player);
+  }
+
+  hasEscapeRoute(game, player) {
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    for (const [dx, dy] of dirs) {
+      const nx = player.gridX + dx;
+      const ny = player.gridY + dy;
+      if (!game.map.isPassable(nx, ny)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      const inDanger = game.bombs.some((b) => {
+        if (b.exploded) return false;
+        const cells = game.explosionCells(b.gridX, b.gridY, b.range);
+        return cells.some((c) => c.x === nx && c.y === ny);
+      });
+      if (!inDanger) return true;
+    }
+    return false;
+  }
+}
+
+// ===== Express + Socket.IO サーバー =====
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -8,7 +657,337 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+app.use(express.json());
+
+const httpServer = createServer(app);
+const io = new IOServer(httpServer, {
+  cors: { origin: "*", methods: ["GET", "POST"] },
+});
+
 const distPath = path.resolve(__dirname, "dist");
+
+// インメモリルーム管理
+const rooms = new Map();
+
+// プールームごとのゲーム状態
+const roomGames = new Map(); // roomId -> Game
+const roomAIs = new Map(); // roomId -> Map<botId, BotAI>
+
+function generateRoomId() {
+  return uuidv4().slice(0, 8);
+}
+
+function generatePlayerId() {
+  return `player_${uuidv4().slice(0, 8)}`;
+}
+
+function defaultColor(index) {
+  const colors = ["#ff6b6b", "#4ecdc4", "#45b7d1", "#ffe66d"];
+  return colors[index % colors.length];
+}
+
+// REST API: ルーム一覧
+app.get("/api/rooms", (_req, res) => {
+  const roomList = Array.from(rooms.values()).map((r) => ({
+    id: r.id,
+    name: r.name,
+    mode: r.mode,
+    maxPlayers: r.maxPlayers,
+    playerCount: r.players.length,
+    createdAt: r.createdAt,
+  }));
+  res.json(roomList);
+});
+
+// REST API: ルーム作成
+app.post("/api/rooms", (req, res) => {
+  const { name, mode, maxPlayers, playerName } = req.body;
+  if (!name || !mode || !playerName) {
+    res.status(400).json({ error: "name, mode, playerName are required" });
+    return;
+  }
+  const roomId = generateRoomId();
+  const playerId = generatePlayerId();
+  const room = {
+    id: roomId,
+    name,
+    mode,
+    maxPlayers: maxPlayers || 4,
+    players: [
+      { id: playerId, name: playerName, team: null, color: defaultColor(0), isHost: true },
+    ],
+    createdAt: Date.now(),
+  };
+  rooms.set(roomId, room);
+  res.status(201).json({ roomId, playerId, room });
+});
+
+// REST API: ルーム参加
+app.post("/api/rooms/:roomId/join", (req, res) => {
+  const { roomId } = req.params;
+  const { playerName } = req.body;
+  const room = rooms.get(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Room not found" });
+    return;
+  }
+  if (room.players.length >= room.maxPlayers) {
+    res.status(403).json({ error: "Room is full" });
+    return;
+  }
+  const playerId = generatePlayerId();
+  const player = {
+    id: playerId,
+    name: playerName,
+    team: null,
+    color: defaultColor(room.players.length),
+    isHost: false,
+  };
+  room.players.push(player);
+  res.json({ roomId, playerId, room });
+});
+
+// REST API: ルーム退出
+app.post("/api/rooms/:roomId/leave", (req, res) => {
+  const { roomId } = req.params;
+  const { playerId } = req.body;
+  const room = rooms.get(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Room not found" });
+    return;
+  }
+  const playerIndex = room.players.findIndex((p) => p.id === playerId);
+  if (playerIndex === -1) {
+    res.status(404).json({ error: "Player not found in room" });
+    return;
+  }
+  const isHost = room.players[playerIndex].isHost;
+  room.players.splice(playerIndex, 1);
+  if (isHost && room.players.length > 0) {
+    room.players[0].isHost = true;
+  }
+  if (room.players.length === 0) {
+    rooms.delete(roomId);
+    cleanupRoomGame(roomId);
+  }
+  res.json({ success: true, room });
+});
+
+// REST API: ルーム詳細
+app.get("/api/rooms/:roomId", (req, res) => {
+  const { roomId } = req.params;
+  const room = rooms.get(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Room not found" });
+    return;
+  }
+  res.json(room);
+});
+
+// Socket.IO
+io.on("connection", (socket) => {
+  console.log(`Socket connected: ${socket.id}`);
+
+  socket.on("room:join", (roomId, playerName, callback) => {
+    const room = rooms.get(roomId);
+    if (!room) {
+      callback({ ok: false, error: "Room not found" });
+      return;
+    }
+    if (room.players.length >= room.maxPlayers) {
+      callback({ ok: false, error: "Room is full" });
+      return;
+    }
+    if (socket.data.roomId) {
+      socket.leave(socket.data.roomId);
+    }
+    socket.data.roomId = roomId;
+    socket.data.playerId = socket.id;
+    socket.join(roomId);
+    const player = {
+      id: socket.id,
+      name: playerName,
+      team: null,
+      color: defaultColor(room.players.length),
+      isHost: room.players.length === 0,
+    };
+    room.players.push(player);
+    if (!roomGames.has(roomId)) {
+      const game = new Game(13, 13, 40);
+      roomGames.set(roomId, game);
+      roomAIs.set(roomId, new Map());
+      if (room.players.length > 0) {
+        const host = room.players[0];
+        game.addPlayer(host.id, host.name, host.team, 1, 1);
+      }
+      startGameLoop(roomId);
+    }
+    const game = roomGames.get(roomId);
+    const positions = [
+      { x: 1, y: 1 }, { x: 11, y: 1 }, { x: 1, y: 11 }, { x: 11, y: 11 },
+    ];
+    const pos = positions[Math.min(room.players.length - 1, positions.length - 1)];
+    game.addPlayer(socket.id, playerName, null, pos.x, pos.y);
+    if (room.players.length === 1) {
+      player.isHost = true;
+    }
+    console.log(`Player ${playerName} (${socket.id}) joined room ${roomId}`);
+    io.to(roomId).emit("room:updated", room);
+    callback({ ok: true, playerId: socket.id });
+  });
+
+  socket.on("room:leave", (roomId, playerId) => {
+    handlePlayerLeave(socket, roomId, playerId);
+  });
+
+  socket.on("game:start", (roomId) => {
+    const room = rooms.get(roomId);
+    if (!room) return;
+    const isHost = room.players.some((p) => p.id === socket.id && p.isHost);
+    if (!isHost) return;
+    io.to(roomId).emit("game:start", roomId);
+  });
+
+  socket.on("player:input", (input) => {
+    const roomId = socket.data.roomId;
+    if (!roomId) return;
+    const game = roomGames.get(roomId);
+    if (!game || game.gameOver) return;
+    const player = game.players.get(input.playerId);
+    if (!player || !player.alive) return;
+    if (input.type === "move") {
+      game.movePlayer(input.playerId, input.dx ?? 0, input.dy ?? 0);
+    } else if (input.type === "place_bomb") {
+      game.placeBomb(input.playerId);
+    }
+  });
+
+  socket.on("disconnect", () => {
+    const roomId = socket.data.roomId;
+    const playerId = socket.data.playerId;
+    if (roomId && playerId) {
+      handlePlayerLeave(socket, roomId, playerId);
+    }
+    console.log(`Socket disconnected: ${socket.id}`);
+  });
+});
+
+function handlePlayerLeave(socket, roomId, playerId) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  const playerIndex = room.players.findIndex((p) => p.id === playerId);
+  if (playerIndex !== -1) {
+    const isHost = room.players[playerIndex].isHost;
+    room.players.splice(playerIndex, 1);
+    if (isHost && room.players.length > 0) {
+      room.players[0].isHost = true;
+    }
+    if (room.players.length === 0) {
+      rooms.delete(roomId);
+      cleanupRoomGame(roomId);
+    } else {
+      io.to(roomId).emit("room:updated", room);
+    }
+  }
+  const game = roomGames.get(roomId);
+  if (game) {
+    game.removePlayer(playerId);
+  }
+  socket.leave(roomId);
+  socket.data.roomId = null;
+  socket.data.playerId = null;
+}
+
+function cleanupRoomGame(roomId) {
+  roomGames.delete(roomId);
+  roomAIs.delete(roomId);
+}
+
+function getStartPosition(game, playerCount) {
+  const positions = [
+    { x: 1, y: 1 },
+    { x: 11, y: 1 },
+    { x: 1, y: 11 },
+    { x: 11, y: 11 },
+  ];
+  return positions[Math.min(playerCount - 1, positions.length - 1)];
+}
+
+function startGameLoop(roomId) {
+  const game = roomGames.get(roomId);
+  const ais = roomAIs.get(roomId);
+  if (!game || !ais) return;
+  let lastTime = Date.now();
+  const loop = () => {
+    const now = Date.now();
+    const dt = now - lastTime;
+    lastTime = now;
+    for (const [botId, botAI] of ais) {
+      const bot = game.players.get(botId);
+      if (!bot || !bot.alive) continue;
+      const result = botAI.update(game, dt);
+      if (result.move) {
+        game.movePlayer(botId, result.move[0], result.move[1]);
+      }
+      if (result.placeBomb) {
+        game.placeBomb(botId);
+      }
+    }
+    game.update(dt);
+    const snapshot = createSnapshot(game);
+    io.to(roomId).emit("game:state", snapshot);
+    if (game.gameOver) {
+      io.to(roomId).emit("game:over", game.winner);
+      return;
+    }
+    setTimeout(loop, 50);
+  };
+  loop();
+}
+
+function createSnapshot(game) {
+  return {
+    players: Array.from(game.players.values()).map((p) => ({
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      color: p.color,
+      gridX: p.gridX,
+      gridY: p.gridY,
+      alive: p.alive,
+      bombLimit: p.bombLimit,
+      bombRange: p.bombRange,
+      speed: p.speed,
+      placedBombs: p.placedBombs,
+    })),
+    bombs: game.bombs.map((b) => ({
+      id: b.id,
+      ownerId: b.ownerId,
+      gridX: b.gridX,
+      gridY: b.gridY,
+      range: b.range,
+      timerMs: b.timerMs,
+    })),
+    explosions: game.explosions.map((e) => ({
+      gridX: e.gridX,
+      gridY: e.gridY,
+      lifeMs: e.lifeMs,
+    })),
+    items: game.items.map((i) => ({
+      gridX: i.gridX,
+      gridY: i.gridY,
+      type: i.type,
+      lifeMs: i.lifeMs,
+    })),
+    destroyingBlocks: Array.from(game.destroyingBlocks.entries()).map(
+      ([key, block]) => ({ key, item: block.item, lifeMs: block.lifeMs })
+    ),
+    timeRemainingSec: game.timeRemainingSec,
+    gameOver: game.gameOver,
+    winner: game.winner,
+    aliveCount: Array.from(game.players.values()).filter((p) => p.alive).length,
+  };
+}
 
 app.use(express.static(distPath));
 
@@ -16,6 +995,6 @@ app.get("*", (_req, res) => {
   res.sendFile(path.join(distPath, "index.html"));
 });
 
-app.listen(PORT, "0.0.0.0", () => {
+httpServer.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on http://0.0.0.0:${PORT}`);
 });

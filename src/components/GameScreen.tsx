@@ -3,10 +3,18 @@ import Phaser from "phaser";
 import { GameScene } from "../scenes/GameScene";
 
 interface GameScreenProps {
+  roomId: string;
+  playerId: string;
+  playerName: string;
   onBack: () => void;
 }
 
-export const GameScreen: React.FC<GameScreenProps> = ({ onBack }) => {
+export const GameScreen: React.FC<GameScreenProps> = ({
+  roomId,
+  playerId,
+  playerName,
+  onBack,
+}) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
 
@@ -41,6 +49,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({ onBack }) => {
     };
   }, []);
 
+  // Pass room and player info to the scene via registry
+  useEffect(() => {
+    const game = gameRef.current;
+    if (!game) return;
+    const scene = game.scene.getScene("GameScene") as GameScene;
+    scene.setNetworkInfo(roomId, playerId, playerName);
+  }, [roomId, playerId, playerName]);
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onBack();
@@ -55,7 +71,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({ onBack }) => {
         <button className="btn-back" onClick={onBack}>
           戻る
         </button>
-        <div className="game-title">BOMB BATTLE - ゲーム中</div>
+        <div className="game-title">BOMB BATTLE - ルーム: {roomId}</div>
       </div>
       <div className="game-wrapper">
         <div ref={containerRef} className="game-canvas" />
