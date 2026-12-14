@@ -128,7 +128,7 @@ class Bomb {
 }
 
 class Game {
-  constructor(cols = 13, rows = 13, cellSize = 40, timeLimitSec = TIME_LIMIT_SEC) {
+  constructor(cols = 13, rows = 13, cellSize = 40, timeLimitSec = TIME_LIMIT_SEC, gameMode = "individual") {
     this.cols = cols;
     this.rows = rows;
     this.cellSize = cellSize;
@@ -142,6 +142,8 @@ class Game {
     this.destroyingBlocks = new Map();
     this.gameOver = false;
     this.winner = null;
+    this.winnerType = null; // "player" or "team"
+    this.gameMode = gameMode;
     this._timeAccumulator = 0;
   }
 
@@ -233,14 +235,20 @@ class Game {
         item: dropped ?? undefined,
         lifeMs: BLOCK_DESTROY_LIFE_MS,
       });
-      this.hitPlayers(cell.x, cell.y);
+      this.hitPlayers(cell.x, cell.y, bomb.ownerId);
     }
   }
 
-  hitPlayers(x, y) {
+  hitPlayers(x, y, bombOwnerId) {
+    const bombOwner = this.players.get(bombOwnerId);
+    const ownerTeam = bombOwner ? bombOwner.team : null;
     for (const player of this.players.values()) {
       if (!player.alive) continue;
       if (player.gridX === x && player.gridY === y) {
+        // Team mode: don't damage same team
+        if (this.gameMode === "team" && ownerTeam !== null && player.team === ownerTeam) {
+          continue;
+        }
         player.kill();
       }
     }
@@ -268,9 +276,22 @@ class Game {
   checkGameOver() {
     if (this.gameOver) return;
     const alive = Array.from(this.players.values()).filter((p) => p.alive);
-    if (alive.length <= 1) {
-      this.gameOver = true;
-      this.winner = alive.length === 1 ? alive[0].id : null;
+
+    if (this.gameMode === "team") {
+      // Team mode: count alive teams
+      const aliveTeams = new Set(alive.map((p) => p.team).filter((t) => t !== null));
+      if (aliveTeams.size <= 1) {
+        this.gameOver = true;
+        this.winnerType = "team";
+        this.winner = aliveTeams.size === 1 ? Array.from(aliveTeams)[0] : null;
+      }
+    } else {
+      // Individual mode
+      if (alive.length <= 1) {
+        this.gameOver = true;
+        this.winnerType = "player";
+        this.winner = alive.length === 1 ? alive[0].id : null;
+      }
     }
   }
 
@@ -283,9 +304,19 @@ class Game {
       if (this.timeRemainingSec <= 0) {
         this.timeRemainingSec = 0;
         const alive = Array.from(this.players.values()).filter((p) => p.alive);
-        if (alive.length > 1) {
-          this.gameOver = true;
-          this.winner = null;
+        if (this.gameMode === "team") {
+          const aliveTeams = new Set(alive.map((p) => p.team).filter((t) => t !== null));
+          if (aliveTeams.size > 1) {
+            this.gameOver = true;
+            this.winnerType = "team";
+            this.winner = null; // draw
+          }
+        } else {
+          if (alive.length > 1) {
+            this.gameOver = true;
+            this.winnerType = "player";
+            this.winner = null;
+          }
         }
       }
     }
@@ -325,7 +356,9 @@ class Game {
       timeRemainingSec: this.timeRemainingSec,
       gameOver: this.gameOver,
       winner: this.winner,
+      winnerType: this.winnerType,
       aliveCount: alive.length,
+      gameMode: this.gameMode,
     };
   }
 }
@@ -714,9 +747,12 @@ app.post("/api/rooms", (req, res) => {
     mode,
     maxPlayers: maxPlayers || 4,
     players: [
-      { id: playerId, name: playerName, team: null, color: defaultColor(0), isHost: true },
+      { id: playerId, name: playerName, team: null, color: defaultColor(0), isHost: true, isNPC: false },
     ],
     createdAt: Date.now(),
+    lastActivity: Date.now(),
+    inGame: false,
+    npcCounter: 0,
   };
   rooms.set(roomId, room);
   res.status(201).json({ roomId, playerId, room });
@@ -744,6 +780,7 @@ app.post("/api/rooms/:roomId/join", (req, res) => {
     isHost: false,
   };
   room.players.push(player);
+  room.lastActivity = Date.now();
   res.json({ roomId, playerId, room });
 });
 
@@ -762,13 +799,18 @@ app.post("/api/rooms/:roomId/leave", (req, res) => {
     return;
   }
   const isHost = room.players[playerIndex].isHost;
+  const isNPC = room.players[playerIndex].isNPC;
   room.players.splice(playerIndex, 1);
+  room.lastActivity = Date.now();
   if (isHost && room.players.length > 0) {
     room.players[0].isHost = true;
   }
-  if (room.players.length === 0) {
+  const humanCount = room.players.filter((p) => !p.isNPC).length;
+  if (humanCount === 0 && !room.inGame) {
     rooms.delete(roomId);
     cleanupRoomGame(roomId);
+  } else if (humanCount > 0) {
+    io.to(roomId).emit("room:updated", room);
   }
   res.json({ success: true, room });
 });
@@ -810,10 +852,12 @@ io.on("connection", (socket) => {
       team: null,
       color: defaultColor(room.players.length),
       isHost: room.players.length === 0,
+      isNPC: false,
     };
     room.players.push(player);
+    room.lastActivity = Date.now();
     if (!roomGames.has(roomId)) {
-      const game = new Game(13, 13, 40);
+      const game = new Game(13, 13, 40, TIME_LIMIT_SEC, room.mode);
       roomGames.set(roomId, game);
       roomAIs.set(roomId, new Map());
       if (room.players.length > 0) {
@@ -845,12 +889,54 @@ io.on("connection", (socket) => {
     if (!room) return;
     const isHost = room.players.some((p) => p.id === socket.id && p.isHost);
     if (!isHost) return;
+
+    // NPC自動補充：人間プレイヤーが定員に満たない場合、NPCを追加
+    const humanPlayers = room.players.filter((p) => !p.isNPC);
+    const neededNPCs = room.maxPlayers - humanPlayers.length;
+    const difficulties = ["EASY", "NORMAL", "HARD"];
+
+    for (let i = 0; i < neededNPCs; i++) {
+      room.npcCounter += 1;
+      const npcId = `npc_${room.npcCounter}`;
+      const npcIndex = room.players.length;
+      const npcTeam = room.mode === "team" ? ["red", "blue", "green", "yellow"][npcIndex % 4] : null;
+      const npc = {
+        id: npcId,
+        name: `NPC ${room.npcCounter}`,
+        team: npcTeam,
+        color: defaultColor(npcIndex),
+        isHost: false,
+        isNPC: true,
+      };
+      room.players.push(npc);
+
+      // ゲームにNPCを追加
+      const game = roomGames.get(roomId);
+      if (game) {
+        const positions = [
+          { x: 1, y: 1 }, { x: 11, y: 1 }, { x: 1, y: 11 }, { x: 11, y: 11 },
+        ];
+        const pos = positions[Math.min(npcIndex, positions.length - 1)];
+        game.addPlayer(npcId, npc.name, npcTeam, pos.x, pos.y);
+        const ais = roomAIs.get(roomId);
+        if (ais) {
+          const difficulty = difficulties[i % difficulties.length];
+          ais.set(npcId, new BotAI(npcId, difficulty));
+        }
+      }
+    }
+
+    room.inGame = true;
+    room.lastActivity = Date.now();
+    io.to(roomId).emit("room:updated", room);
     io.to(roomId).emit("game:start", roomId);
   });
 
   socket.on("player:input", (input) => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
+    const room = rooms.get(roomId);
+    if (room) room.lastActivity = Date.now();
     const game = roomGames.get(roomId);
     if (!game || game.gameOver) return;
     const player = game.players.get(input.playerId);
@@ -903,6 +989,31 @@ function cleanupRoomGame(roomId) {
   roomAIs.delete(roomId);
 }
 
+// 定期クリーンアップ：不活性ルームを削除
+function cleanupInactiveRooms() {
+  const now = Date.now();
+  const INACTIVE_LIMIT_MS = 5 * 60 * 1000; // 5分
+  for (const [roomId, room] of rooms) {
+    const humanCount = room.players.filter((p) => !p.isNPC).length;
+    // 人間プレイヤーが0人で、試合中でない場合は即時削除
+    if (humanCount === 0 && !room.inGame) {
+      rooms.delete(roomId);
+      cleanupRoomGame(roomId);
+      console.log(`Room ${roomId} deleted: no human players`);
+      continue;
+    }
+    // 待機中で5分間活動がない場合は削除
+    if (!room.inGame && now - room.lastActivity > INACTIVE_LIMIT_MS) {
+      rooms.delete(roomId);
+      cleanupRoomGame(roomId);
+      console.log(`Room ${roomId} deleted: inactive for 5 minutes`);
+    }
+  }
+}
+
+// 30秒ごとにクリーンアップを実行
+setInterval(cleanupInactiveRooms, 30 * 1000);
+
 function getStartPosition(game, playerCount) {
   const positions = [
     { x: 1, y: 1 },
@@ -938,6 +1049,20 @@ function startGameLoop(roomId) {
     io.to(roomId).emit("game:state", snapshot);
     if (game.gameOver) {
       io.to(roomId).emit("game:over", game.winner);
+      // 試合終了後：NPCとAI状態をクリーンアップ
+      const room = rooms.get(roomId);
+      if (room) {
+        room.inGame = false;
+        room.lastActivity = Date.now();
+        // NPCをルームから削除
+        room.players = room.players.filter((p) => !p.isNPC);
+        // ゲームからNPCを削除
+        for (const npcId of roomAIs.get(roomId)?.keys() || []) {
+          game.removePlayer(npcId);
+        }
+        roomAIs.get(roomId)?.clear();
+        io.to(roomId).emit("room:updated", room);
+      }
       return;
     }
     setTimeout(loop, 50);
@@ -985,6 +1110,8 @@ function createSnapshot(game) {
     timeRemainingSec: game.timeRemainingSec,
     gameOver: game.gameOver,
     winner: game.winner,
+    winnerType: game.winnerType,
+    gameMode: game.gameMode,
     aliveCount: Array.from(game.players.values()).filter((p) => p.alive).length,
   };
 }
