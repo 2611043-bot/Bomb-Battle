@@ -1,0 +1,65 @@
+import { useEffect, useRef } from "react";
+import Phaser from "phaser";
+import { GameScene } from "../scenes/GameScene";
+
+interface GameScreenProps {
+  onBack: () => void;
+}
+
+export const GameScreen: React.FC<GameScreenProps> = ({ onBack }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const gameRef = useRef<Phaser.Game | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const config: Phaser.Types.Core.GameConfig = {
+      type: Phaser.AUTO,
+      parent: container,
+      width: 720,
+      height: 640,
+      backgroundColor: "#ffd6ff",
+      scene: [GameScene],
+      scale: {
+        mode: Phaser.Scale.FIT,
+        autoCenter: Phaser.Scale.CENTER_BOTH,
+      },
+      render: {
+        pixelArt: false,
+      },
+    };
+
+    const game = new Phaser.Game(config);
+    gameRef.current = game;
+
+    return () => {
+      if (game) {
+        game.destroy(true);
+        gameRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onBack();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onBack]);
+
+  return (
+    <div className="game-screen">
+      <div className="game-header">
+        <button className="btn-back" onClick={onBack}>
+          戻る
+        </button>
+        <div className="game-title">BOMB BATTLE - ゲーム中</div>
+      </div>
+      <div className="game-wrapper">
+        <div ref={containerRef} className="game-canvas" />
+      </div>
+    </div>
+  );
+};

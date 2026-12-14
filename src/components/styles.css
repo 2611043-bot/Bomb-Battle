@@ -1,0 +1,187 @@
+.title {
+  width: 100vw;
+  height: 100vh;
+  background: linear-gradient(135deg, #ffd6ff 0%, #b3e5fc 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+}
+
+.title-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.bubble {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  filter: blur(12px);
+  animation: float 6s ease-in-out infinite;
+}
+
+.title-content {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  padding: 0 20px;
+}
+
+.title-text {
+  font-size: clamp(40px, 10vw, 80px);
+  font-weight: 900;
+  color: #ff4422;
+  margin: 0 0 8px 0;
+  text-shadow: 4px 4px 0 #ffe66d, 6px 6px 0 rgba(0,0,0,0.15);
+  letter-spacing: 4px;
+}
+
+.title-subtitle {
+  font-size: 1.1rem;
+  color: #5d4037;
+  font-weight: 700;
+  margin-bottom: 34px;
+}
+
+.button-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.btn {
+  padding: 16px 40px;
+  font-size: 1.1rem;
+  font-weight: 800;
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.1s, box-shadow 0.2s;
+  box-shadow: 0 4px 0 rgba(0,0,0,0.2);
+}
+
+.btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 rgba(0,0,0,0.2);
+}
+
+.btn-primary {
+  background: #ff4422;
+  color: #fff;
+  width: min(260px, 85vw);
+}
+
+.btn-primary:hover {
+  background: #ff6b4a;
+}
+
+.btn-outline {
+  background: transparent;
+  color: #ff4422;
+  border: 3px solid #ff4422;
+  width: min(220px, 80vw);
+}
+
+.btn-outline:hover {
+  background: rgba(255, 68, 34, 0.1);
+}
+
+.rules-card {
+  margin-top: 24px;
+  background: #fff;
+  border: 3px solid #ff4422;
+  border-radius: 16px;
+  padding: 20px;
+  max-width: min(340px, 90vw);
+  box-shadow: 0 8px 0 rgba(0,0,0,0.15);
+}
+
+.rules-card h3 {
+  margin: 0 0 10px 0;
+  color: #ff4422;
+  font-size: 1.25rem;
+}
+
+.rules-card ul {
+  margin: 0 0 14px 0;
+  padding-left: 20px;
+  text-align: left;
+  color: #333;
+}
+
+.rules-card li {
+  margin-bottom: 6px;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0) scale(1); opacity: 0.6; }
+  50% { transform: translateY(-20px) scale(1.1); opacity: 0.9; }
+}
+
+.game-screen {
+  width: 100vw;
+  height: 100vh;
+  background: #b3e5fc;
+  display: flex;
+  flex-direction: column;
+  font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+  overflow: hidden;
+}
+
+.game-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  background: #fff;
+  border-bottom: 4px solid #ff4422;
+}
+
+.btn-back {
+  padding: 8px 18px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  border: none;
+  border-radius: 10px;
+  background: #ff4422;
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(0,0,0,0.2);
+  font-family: inherit;
+}
+
+.btn-back:hover {
+  background: #ff6b4a;
+}
+
+.game-title {
+  color: #333;
+  font-weight: 800;
+  font-size: 1.25rem;
+  letter-spacing: 2px;
+}
+
+.game-wrapper {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffd6ff;
+}
+
+.game-canvas {
+  width: 100%;
+  max-width: 720px;
+  max-height: 640px;
+  aspect-ratio: 720 / 640;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 24px rgba(0,0,0,0.25);
+}
