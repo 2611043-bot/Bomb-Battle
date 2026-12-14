@@ -106,6 +106,7 @@ export class GameScene extends Phaser.Scene {
     this.roomId = roomId;
     this.playerId = playerId;
     this.playerName = playerName;
+    this.connectSocket();
   }
 
   create(): void {
@@ -181,12 +182,10 @@ export class GameScene extends Phaser.Scene {
     this.spaceKey = this.input.keyboard!.addKey(
       Phaser.Input.Keyboard.KeyCodes.SPACE
     );
-
-    // Connect to Socket.IO
-    this.connectSocket();
   }
 
   private connectSocket(): void {
+    if (this.socket) return;
     if (!this.roomId || !this.playerId) return;
 
     const url = window.location.origin;
