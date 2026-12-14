@@ -1012,7 +1012,50 @@ function cleanupInactiveRooms() {
 }
 
 // 30秒ごとにクリーンアップを実行
-setInterval(cleanupInactiveRooms, 30 * 1000);
+const cleanupInterval = setInterval(cleanupInactiveRooms, 30 * 1000);
+
+// グレースフルシャットダウン処理
+let isShuttingDown = false;
+let forceExitTimer = null;
+
+function shutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
+  console.log(`Received ${signal}. Shutting down gracefully...`);
+  clearInterval(cleanupInterval);
+
+  // Socket.IO接続を終了
+  io.close();
+
+  httpServer.close(() => {
+    console.log('HTTP server closed.');
+    if (forceExitTimer) {
+      clearTimeout(forceExitTimer);
+      forceExitTimer = null;
+    }
+    process.exit(0);
+  });
+
+  // 10秒で強制終了
+  forceExitTimer = setTimeout(() => {
+    console.log('Forced shutdown after timeout.');
+    process.exit(1);
+  }, 10000);
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+// HTTPサーバーエラーハンドラ
+httpServer.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use.`);
+  } else {
+    console.error('Server error:', err);
+  }
+  process.exit(1);
+});
 
 function getStartPosition(game, playerCount) {
   const positions = [
