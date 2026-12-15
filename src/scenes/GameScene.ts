@@ -6,7 +6,6 @@ const CELL = 40;
 const COLS = 13;
 const ROWS = 13;
 const GAME_W = COLS * CELL;
-const GAME_H = ROWS * CELL;
 
 const COLORS: Record<string, number> = {
   bg: 0xffd6ff,
@@ -208,27 +207,30 @@ export class GameScene extends Phaser.Scene {
 
     this.mapGraphics = this.add.graphics();
 
-    // UI - HUD at top-right corner, outside map area
+    // UI - HUD above map, centered horizontally
+    const hudY = 10;
     const hudBg = this.add
-      .rectangle(this.scale.width - 260, 10, 240, 80, 0x000000, 0.5)
-      .setOrigin(0);
+      .rectangle(this.scale.width / 2, hudY + 40, 300, 60, 0x000000, 0.5)
+      .setOrigin(0.5);
     hudBg.setDepth(5);
 
-    this.timeText = this.add.text(this.scale.width - 240, 20, "タイム: --:--", {
+    this.timeText = this.add.text(this.scale.width / 2, hudY + 20, "タイム: --:--", {
       fontSize: "22px",
       fontFamily: '"Arial", sans-serif',
       color: "#ffe66d",
       stroke: "#000",
       strokeThickness: 4,
     });
+    this.timeText.setOrigin(0.5);
     this.timeText.setDepth(6);
-    this.statusText = this.add.text(this.scale.width - 240, 52, "接続中...", {
+    this.statusText = this.add.text(this.scale.width / 2, hudY + 50, "接続中...", {
       fontSize: "18px",
       fontFamily: '"Arial", sans-serif',
       color: "#fff",
       stroke: "#000",
       strokeThickness: 3,
     });
+    this.statusText.setOrigin(0.5);
     this.statusText.setDepth(6);
 
     // Connecting overlay
@@ -403,7 +405,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.stateReceived || !this.latestState) return;
 
     const offsetX = (this.scale.width - GAME_W) / 2;
-    const offsetY = (this.scale.height - GAME_H) / 2 - 20;
+    const offsetY = 80;
 
     // Draw static map
     this.drawMap(offsetX, offsetY);
@@ -608,7 +610,7 @@ export class GameScene extends Phaser.Scene {
       winnerMsg.setText("");
       subMsg.setText("チームで勝利！");
     } else if (winner && this.latestState) {
-      // Individual mode: show player name
+      // Individual mode: show player name - bright yellow
       const winnerId = winner;
       const winnerPlayer = this.latestState.players.find((p) => p.id === winnerId);
       resultMsg.setText(`${winnerPlayer?.name ?? "プレイヤー"} の勝利！`);
