@@ -753,6 +753,9 @@ app.post("/api/rooms", (req, res) => {
     lastActivity: Date.now(),
     inGame: false,
     npcCounter: 0,
+    status: "waiting", // "waiting" | "playing" | "finished"
+    winnerInfo: null, // { winnerName: string|null, winnerTeam: string|null, draw: boolean }
+    finishedAt: null,
   };
   rooms.set(roomId, room);
   res.status(201).json({ roomId, playerId, room });
@@ -915,6 +918,7 @@ io.on("connection", (socket) => {
     // BotAIクラスは保持し、将来再利用可能
 
     room.inGame = true;
+    room.status = "playing";
     room.lastActivity = Date.now();
     io.to(roomId).emit("room:updated", room);
     io.to(roomId).emit("game:start", roomId);
@@ -942,6 +946,21 @@ io.on("connection", (socket) => {
     // ゲーム終了後、どちらかがスペースキーを押すと両プレイヤーがタイトルへ戻る
     io.to(roomId).emit("game:end");
   });
+
+  socket.on("player:rename", ({ roomId, playerId, newName }) => {
+    const room = rooms.get(roomId);
+    if (!room) return;
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return;
+    // ゲーム開始後は名前変更不可
+    if (room.inGame || room.status !== "waiting") return;
+    // 空欄や不正な長さを拒否
+    if (!newName || newName.trim().length === 0 || newName.trim().length > 20) return;
+    player.name = newName.trim();
+    room.lastActivity = Date.now();
+    io.to(roomId).emit("room:updated", room);
+  });
+
 
   socket.on("disconnect", () => {
     const roomId = socket.data.roomId;
@@ -1005,8 +1024,24 @@ function cleanupInactiveRooms() {
   }
 }
 
+// 定期クリーンアップ：試合終了ルームを10秒後に削除
+function cleanupFinishedRooms() {
+  const now = Date.now();
+  const FINISHED_LIMIT_MS = 10 * 1000; // 10秒
+  for (const [roomId, room] of rooms) {
+    if (room.status === "finished" && room.finishedAt) {
+      if (now - room.finishedAt > FINISHED_LIMIT_MS) {
+        rooms.delete(roomId);
+        cleanupRoomGame(roomId);
+        console.log(`Room ${roomId} deleted: finished for 10 seconds`);
+      }
+    }
+  }
+}
+
 // 30秒ごとにクリーンアップを実行
 const cleanupInterval = setInterval(cleanupInactiveRooms, 30 * 1000);
+const cleanupFinishedInterval = setInterval(cleanupFinishedRooms, 10 * 1000);
 
 // グレースフルシャットダウン処理
 let isShuttingDown = false;
@@ -1090,7 +1125,21 @@ function startGameLoop(roomId) {
       const room = rooms.get(roomId);
       if (room) {
         room.inGame = false;
-        room.lastActivity = Date.now();
+        room.status = "finished";
+        room.finishedAt = Date.now();
+        // 勝者情報を確定
+        let winnerName = null;
+        let winnerTeam = null;
+        let draw = false;
+        if (game.winnerType === "team") {
+          winnerTeam = game.winner;
+        } else if (game.winner) {
+          const winnerPlayer = room.players.find((p) => p.id === game.winner);
+          winnerName = winnerPlayer ? winnerPlayer.name : null;
+        } else {
+          draw = true;
+        }
+        room.winnerInfo = { winnerName, winnerTeam, draw };
         // NPCをルームから削除
         room.players = room.players.filter((p) => !p.isNPC);
         // ゲームからNPCを削除

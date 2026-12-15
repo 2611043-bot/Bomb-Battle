@@ -20,6 +20,9 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isHost, setIsHost] = useState(false);
+  const [myPlayerName, setMyPlayerName] = useState(playerName);
+  const [showRenameInput, setShowRenameInput] = useState(false);
+  const [newName, setNewName] = useState(playerName);
   const { socket, isConnected } = useSocket();
 
   const joinAttemptedRef = useRef(false);
@@ -53,6 +56,15 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
       // ホスト以外のプレイヤーも試合開始通知を受け取りゲーム画面へ遷移
       isPollingRef.current = false;
       onStartGame();
+    });
+
+    socket.on("room:updated", (roomData: any) => {
+      setRoom(roomData);
+      setIsHost(roomData.players.some((p: any) => p.id === playerId && p.isHost));
+      const myPlayer = roomData.players.find((p: any) => p.id === playerId);
+      if (myPlayer && myPlayer.name !== myPlayerName) {
+        setMyPlayerName(myPlayer.name);
+      }
     });
 
     socket.on("disconnect", () => {
@@ -161,6 +173,20 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
     onStartGame();
   }
 
+  async function changeName() {
+    if (!newName.trim() || newName.trim().length > 20) {
+      setError("名前は1文字以上20文字以内で入力してください");
+      return;
+    }
+    try {
+      socket?.emit("player:rename", { roomId, playerId, newName: newName.trim() });
+      setShowRenameInput(false);
+      setNewName(myPlayerName);
+    } catch {
+      setError("名前変更に失敗しました");
+    }
+  }
+
   if (loading) {
     return (
       <div className="title">
@@ -225,8 +251,26 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
               key={p.id}
               className={`player-item ${p.isHost ? "host" : ""}`}
             >
-              <span className="player-name">{p.name}</span>
-              {p.isHost && <span className="host-badge">ホスト</span>}
+              {p.id === playerId && showRenameInput ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+                  <input
+                    className="rename-input"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    autoFocus
+                  />
+                  <button className="btn btn-primary" onClick={changeName}>変更</button>
+                  <button className="btn btn-outline" onClick={() => { setShowRenameInput(false); setNewName(myPlayerName); }}>キャンセル</button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
+                  <span className="player-name">{p.name}</span>
+                  {p.id === playerId && (
+                    <button className="change-name-btn" onClick={() => { setShowRenameInput(true); setNewName(p.name); }}>名前変更</button>
+                  )}
+                  {p.isHost && <span className="host-badge">ホスト</span>}
+                </div>
+              )}
             </div>
           ))}
         </div>

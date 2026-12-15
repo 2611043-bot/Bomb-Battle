@@ -6,6 +6,8 @@ export interface RoomListItem {
   mode: string;
   maxPlayers: number;
   playerCount: number;
+  status: string; // "waiting" | "playing" | "finished"
+  winnerInfo: any; // { winnerName: string|null, winnerTeam: string|null, draw: boolean }
 }
 
 interface RoomListProps {
@@ -20,6 +22,9 @@ export const RoomList: React.FC<RoomListProps> = ({
   const [rooms, setRooms] = useState<RoomListItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [playerName, setPlayerName] = useState("");
+  const [showResultPopup, setShowResultPopup] = useState(false);
+  const [resultRoom, setResultRoom] = useState<RoomListItem | null>(null);
 
   useEffect(() => {
     fetchRooms();
@@ -42,20 +47,32 @@ export const RoomList: React.FC<RoomListProps> = ({
 
   async function handleJoin(roomId: string) {
     setError(null);
+    if (!playerName.trim()) {
+      setError("プレイヤー名を入力してください");
+      return;
+    }
     try {
-      const playerName = prompt("プレイヤー名を入力してください", "プレイヤー");
-      if (!playerName) return;
       const res = await fetch(`/api/rooms/${roomId}/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerName }),
+        body: JSON.stringify({ playerName: playerName.trim() }),
       });
       if (!res.ok) throw new Error("Failed to join room");
       const data = await res.json();
-      onJoinRoom(roomId, playerName, data.playerId);
+      onJoinRoom(roomId, playerName.trim(), data.playerId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unknown error");
     }
+  }
+
+  function showResult(room: RoomListItem) {
+    setResultRoom(room);
+    setShowResultPopup(true);
+  }
+
+  function closeResultPopup() {
+    setShowResultPopup(false);
+    setResultRoom(null);
   }
 
   if (loading) {
@@ -89,6 +106,16 @@ export const RoomList: React.FC<RoomListProps> = ({
           </div>
         )}
 
+        <div className="name-input">
+          <label>プレイヤー名</label>
+          <input
+            type="text"
+            value={playerName}
+            onChange={(e) => setPlayerName(e.target.value)}
+            placeholder="プレイヤー名"
+          />
+        </div>
+
         <div className="button-group">
           <button className="btn btn-primary" onClick={onCreateRoom}>
             ルーム作成
@@ -109,18 +136,65 @@ export const RoomList: React.FC<RoomListProps> = ({
                 <span className="room-count">
                   {room.playerCount} / {room.maxPlayers}
                 </span>
+                {room.status === "finished" && (
+                  <span className="room-status finished">終了</span>
+                )}
               </div>
-              <button
-                className="btn btn-outline join-btn"
-                onClick={() => handleJoin(room.id)}
-                disabled={room.playerCount >= room.maxPlayers}
-              >
-                参加
-              </button>
+              {room.status === "finished" ? (
+                <button
+                  className="btn btn-outline result-btn"
+                  onClick={() => showResult(room)}
+                >
+                  結果を見る
+                </button>
+              ) : (
+                <button
+                  className="btn btn-outline join-btn"
+                  onClick={() => handleJoin(room.id)}
+                  disabled={room.playerCount >= room.maxPlayers}
+                >
+                  参加
+                </button>
+              )}
             </div>
           ))}
         </div>
       </div>
+
+      {showResultPopup && resultRoom && (
+        <>
+          <div className="title-bg" style={{ zIndex: 50 }} />
+          <div className="result-popup">
+            <h2>ゲーム結果</h2>
+            {resultRoom.winnerInfo?.draw ? (
+              <p className="result-text">結果：引き分け</p>
+            ) : resultRoom.winnerInfo?.winnerTeam ? (
+              <p className="result-text">
+                優勝チーム：<span style={{ color: teamColor(resultRoom.winnerInfo.winnerTeam) }}>{resultRoom.winnerInfo.winnerTeam}</span>チーム
+              </p>
+            ) : resultRoom.winnerInfo?.winnerName ? (
+              <p className="result-text">
+                優勝者：<span style={{ color: "#ff6b6b" }}>{resultRoom.winnerInfo.winnerName}</span>さん
+              </p>
+            ) : (
+              <p className="result-text">結果：不明</p>
+            )}
+            <button className="btn btn-primary" onClick={closeResultPopup}>
+              閉じる
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 };
+
+function teamColor(team: string): string {
+  const colors: Record<string, string> = {
+    red: "#ff6b6b",
+    blue: "#4ecdc4",
+    green: "#45b7d1",
+    yellow: "#ffe66d",
+  };
+  return colors[team] || "#333";
+}

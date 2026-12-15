@@ -332,3 +332,109 @@ canvas {
   overflow: hidden;
   box-shadow: 0 12px 24px rgba(0,0,0,0.25);
 }
+
+/* RoomList name input */
+.name-input {
+  margin: 20px 0;
+  text-align: center;
+}
+
+.name-input label {
+  font-weight: 700;
+  color: #333;
+  margin-right: 10px;
+}
+
+.name-input input {
+  padding: 10px 14px;
+  font-size: 1rem;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-family: inherit;
+  background: #fff;
+  width: min(260px, 80vw);
+}
+
+.room-status {
+  font-size: 0.8rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  margin-left: 8px;
+}
+
+.room-status.finished {
+  background: #ff4422;
+  color: #fff;
+}
+
+.result-btn {
+  background: #ff4422;
+  color: #fff;
+}
+
+.result-btn:hover {
+  background: #ff6b4a;
+}
+
+.result-popup {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  border: 4px solid #ff4422;
+  border-radius: 16px;
+  padding: 32px;
+  text-align: center;
+  z-index: 60;
+  box-shadow: 0 12px 24px rgba(0,0,0,0.3);
+}
+
+.result-popup h2 {
+  margin: 0 0 16px 0;
+  color: #333;
+  font-size: 1.5rem;
+}
+
+.result-popup .result-text {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #333;
+  margin: 0 0 24px 0;
+}
+
+.result-popup .btn {
+  padding: 12px 32px;
+  font-size: 1rem;
+}
+
+/* Player name change in RoomWait */
+.rename-input {
+  padding: 8px 12px;
+  font-size: 1rem;
+  border: 2px solid #ff4422;
+  border-radius: 6px;
+  font-family: inherit;
+  width: 200px;
+}
+
+.rename-actions {
+  margin-top: 12px;
+  text-align: right;
+  gap: 8px;
+}
+
+.change-name-btn {
+  margin-left: auto;
+  padding: 4px 12px;
+  font-size: 0.85rem;
+  background: #ffe66d;
+  color: #333;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.change-name-btn:hover {
+  background: #ffd6ff;
+}
