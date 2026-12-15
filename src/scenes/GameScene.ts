@@ -10,12 +10,10 @@ const GAME_H = ROWS * CELL;
 
 const COLORS: Record<string, number> = {
   bg: 0xffd6ff,
-  floor: 0xfff3e0,
   wall: 0x4a3a3a,
   wallHighlight: 0x6b5a5a,
   block: 0x8d6e63,
   blockDark: 0x6d4c41,
-  blockLight: 0xa1887f,
 };
 
 interface RemotePlayer {
@@ -320,6 +318,9 @@ export class GameScene extends Phaser.Scene {
           y === ROWS - 1 ||
           (x % 2 === 0 && y % 2 === 0 && x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1);
 
+        const isBlock =
+          x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1 && !(x % 2 === 0 && y % 2 === 0);
+
         if (isWall) {
           // 壊せない壁：石のような頑丈な見た目
           g.fillStyle(COLORS.wall, 1);
@@ -335,34 +336,24 @@ export class GameScene extends Phaser.Scene {
           g.fillRect(px + 8, py + 8, 2, 6);
           g.fillRect(px + 14, py + 12, 6, 2);
           g.fillRect(px + 20, py + 8, 2, 6);
-        } else {
-          const isBlock =
-            x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1 && !(x % 2 === 0 && y % 2 === 0);
-          if (isBlock) {
-            // 壊せるブロック：木箱のような見た目
-            g.fillStyle(COLORS.block, 1);
-            g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 4);
-            // 木目の縦線
-            g.fillStyle(COLORS.blockDark, 1);
-            g.fillRect(px + 8, py + 4, 2, CELL - 8);
-            g.fillRect(px + CELL - 10, py + 4, 2, CELL - 8);
-            // 木目の横線
-            g.fillRect(px + 4, py + 8, CELL - 8, 2);
-            g.fillRect(px + 4, py + CELL - 10, CELL - 8, 2);
-            // コーナー補強
-            g.fillRect(px + 4, py + 4, 4, 4);
-            g.fillRect(px + CELL - 8, py + 4, 4, 4);
-            g.fillRect(px + 4, py + CELL - 8, 4, 4);
-            g.fillRect(px + CELL - 8, py + CELL - 8, 4, 4);
-          } else {
-            // 床：明るい色で控えめな格子模様
-            g.fillStyle(COLORS.floor, 1);
-            g.fillRect(px + 2, py + 2, CELL - 4, CELL - 4);
-            g.fillStyle(0xffe0b2, 1);
-            g.fillRect(px + 2, py + 2, 2, CELL - 4);
-            g.fillRect(px + 2, py + 2, CELL - 4, 2);
-          }
+        } else if (isBlock) {
+          // 壊せるブロック：木箱のような見た目
+          g.fillStyle(COLORS.block, 1);
+          g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 4);
+          // 木目の縦線
+          g.fillStyle(COLORS.blockDark, 1);
+          g.fillRect(px + 8, py + 4, 2, CELL - 8);
+          g.fillRect(px + CELL - 10, py + 4, 2, CELL - 8);
+          // 木目の横線
+          g.fillRect(px + 4, py + 8, CELL - 8, 2);
+          g.fillRect(px + 4, py + CELL - 10, CELL - 8, 2);
+          // コーナー補強
+          g.fillRect(px + 4, py + 4, 4, 4);
+          g.fillRect(px + CELL - 8, py + 4, 4, 4);
+          g.fillRect(px + 4, py + CELL - 8, 4, 4);
+          g.fillRect(px + CELL - 8, py + CELL - 8, 4, 4);
         }
+        // ブロックがない場所は何も描画しない（背景のみ）
       }
     }
   }
