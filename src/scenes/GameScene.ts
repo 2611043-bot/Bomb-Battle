@@ -12,8 +12,8 @@ const COLORS: Record<string, number> = {
   bg: 0xffd6ff,
   wall: 0x4a3a3a,
   wallHighlight: 0x6b5a5a,
-  block: 0x8d6e63,
-  blockDark: 0x6d4c41,
+  block: 0xd7a85a,
+  blockDark: 0x8d5a2a,
 };
 
 interface RemotePlayer {
@@ -96,6 +96,7 @@ export class GameScene extends Phaser.Scene {
   private explosionGraphics: Phaser.GameObjects.Graphics[] = [];
   private itemGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
   private destroyingBlockGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
+  private destroyedBlocks: Set<string> = new Set();
 
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private spaceKey!: Phaser.Input.Keyboard.Key;
@@ -308,8 +309,8 @@ export class GameScene extends Phaser.Scene {
         const py = oy + y * CELL;
         const key = `${x},${y}`;
 
-        // Skip blocks being destroyed
-        if (destroyingKeys.has(key)) continue;
+        // Skip blocks being destroyed and already destroyed blocks
+        if (destroyingKeys.has(key) || this.destroyedBlocks.has(key)) continue;
 
         const isWall =
           x === 0 ||
@@ -495,7 +496,11 @@ export class GameScene extends Phaser.Scene {
 
     // Destroying blocks
     for (const block of this.latestState.destroyingBlocks) {
-      if (block.lifeMs <= 0) continue;
+      if (block.lifeMs <= 0) {
+        // Animation complete - permanently mark as destroyed
+        this.destroyedBlocks.add(block.key);
+        continue;
+      }
       const [x, y] = block.key.split(",").map(Number);
       const progress = 1 - block.lifeMs / 400;
       const px = offsetX + x * CELL + CELL / 2;
