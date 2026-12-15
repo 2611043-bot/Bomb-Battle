@@ -208,21 +208,28 @@ export class GameScene extends Phaser.Scene {
 
     this.mapGraphics = this.add.graphics();
 
-    // UI
-    this.timeText = this.add.text(20, 20, "タイム: --:--", {
-      fontSize: "24px",
+    // UI - HUD at top-right corner, outside map area
+    const hudBg = this.add
+      .rectangle(this.scale.width - 260, 10, 240, 80, 0x000000, 0.5)
+      .setOrigin(0);
+    hudBg.setDepth(5);
+
+    this.timeText = this.add.text(this.scale.width - 240, 20, "タイム: --:--", {
+      fontSize: "22px",
       fontFamily: '"Arial", sans-serif',
-      color: "#333",
-      stroke: "#fff",
+      color: "#ffe66d",
+      stroke: "#000",
       strokeThickness: 4,
     });
-    this.statusText = this.add.text(20, 52, "接続中...", {
+    this.timeText.setDepth(6);
+    this.statusText = this.add.text(this.scale.width - 240, 52, "接続中...", {
       fontSize: "18px",
       fontFamily: '"Arial", sans-serif',
-      color: "#333",
-      stroke: "#fff",
+      color: "#fff",
+      stroke: "#000",
       strokeThickness: 3,
     });
+    this.statusText.setDepth(6);
 
     // Connecting overlay
     this.connectingText = this.add.text(0, 0, "サーバーに接続中...", {
@@ -240,33 +247,61 @@ export class GameScene extends Phaser.Scene {
     // Game over overlay
     this.overlay = this.add.container(0, 0);
     this.overlay.setVisible(false);
-    const bgRect = this.add
-      .rectangle(0, 0, this.scale.width, this.scale.height, 0x000000, 0.6)
+    const overlayBg = this.add
+      .rectangle(0, 0, this.scale.width, this.scale.height, 0x000000, 0.7)
       .setOrigin(0);
-    const msg = this.add.text(0, 0, "", {
-      fontSize: "44px",
+    overlayBg.setDepth(90);
+
+    // Result panel background
+    const panel = this.add
+      .rectangle(this.scale.width / 2, this.scale.height / 2, 420, 260, 0x222222, 0.95)
+      .setOrigin(0.5);
+    panel.setStrokeStyle(4, 0xffe66d);
+    panel.setDepth(95);
+
+    const resultMsg = this.add.text(this.scale.width / 2, this.scale.height / 2 - 70, "", {
+      fontSize: "48px",
       fontFamily: '"Arial", sans-serif',
-      color: "#fff",
+      color: "#ffe66d",
       stroke: "#000",
       strokeThickness: 6,
     });
-    const subMsg = this.add.text(0, 55, "", {
+    resultMsg.setOrigin(0.5);
+    resultMsg.setDepth(100);
+
+    const winnerMsg = this.add.text(this.scale.width / 2, this.scale.height / 2 - 10, "", {
+      fontSize: "26px",
+      fontFamily: '"Arial", sans-serif',
+      color: "#ffffff",
+      stroke: "#000",
+      strokeThickness: 4,
+    });
+    winnerMsg.setOrigin(0.5);
+    winnerMsg.setDepth(100);
+
+    const subMsg = this.add.text(this.scale.width / 2, this.scale.height / 2 + 30, "", {
       fontSize: "20px",
+      fontFamily: '"Arial", sans-serif',
+      color: "#ffd6ff",
+      stroke: "#000",
+      strokeThickness: 3,
+    });
+    subMsg.setOrigin(0.5);
+    subMsg.setDepth(100);
+
+    const hint = this.add.text(this.scale.width / 2, this.scale.height / 2 + 80, "スペースでタイトルへ", {
+      fontSize: "18px",
       fontFamily: '"Arial", sans-serif',
       color: "#ffe66d",
       stroke: "#000",
       strokeThickness: 3,
     });
-    const hint = this.add.text(0, 110, "スペースでタイトルへ", {
-      fontSize: "18px",
-      fontFamily: '"Arial", sans-serif',
-      color: "#fff",
-    });
-    Phaser.Display.Align.In.Center(msg, this.add.zone(this.scale.width / 2, this.scale.height / 2 - 20, 1, 1));
-    Phaser.Display.Align.In.Center(subMsg, this.add.zone(this.scale.width / 2, this.scale.height / 2 + 35, 1, 1));
-    Phaser.Display.Align.In.Center(hint, this.add.zone(this.scale.width / 2, this.scale.height / 2 + 80, 1, 1));
-    this.overlay.add([bgRect, msg, subMsg, hint]);
-    (this.overlay as any).msg = msg;
+    hint.setOrigin(0.5);
+    hint.setDepth(100);
+
+    this.overlay.add([overlayBg, panel, resultMsg, winnerMsg, subMsg, hint]);
+    (this.overlay as any).resultMsg = resultMsg;
+    (this.overlay as any).winnerMsg = winnerMsg;
     (this.overlay as any).subMsg = subMsg;
 
     // Input
@@ -549,37 +584,43 @@ export class GameScene extends Phaser.Scene {
     if (this.connectingText) {
       this.connectingText.setVisible(false);
     }
-    if ((this.overlay as any).msg) {
-      const msg = (this.overlay as any).msg;
-      const subMsg = (this.overlay as any).subMsg;
-      const winnerType = this.latestState?.winnerType;
-      const winner = this.latestState?.winner;
+    const resultMsg = (this.overlay as any).resultMsg;
+    const winnerMsg = (this.overlay as any).winnerMsg;
+    const subMsg = (this.overlay as any).subMsg;
+    const winnerType = this.latestState?.winnerType;
+    const winner = this.latestState?.winner;
 
-      if (winnerType === "team") {
-        // Team mode: show team name with color
-        const teamColors: Record<string, { text: string; color: number }> = {
-          red: { text: "RED TEAM", color: 0xff6b6b },
-          blue: { text: "BLUE TEAM", color: 0x4ecdc4 },
-          green: { text: "GREEN TEAM", color: 0x45b7d1 },
-          yellow: { text: "YELLOW TEAM", color: 0xffe66d },
-        };
-        const teamInfo = teamColors[winner ?? "red"];
-        msg.setText(`${teamInfo.text} WIN!`);
-        msg.setColor(teamInfo.color);
-        subMsg.setText("チームで勝利！");
-      } else if (winner && this.latestState) {
-        // Individual mode: show player name
-        const winnerId = winner;
-        const winnerPlayer = this.latestState.players.find((p) => p.id === winnerId);
-        msg.setText(`${winnerPlayer?.name ?? "プレイヤー"} の勝利！`);
-        msg.setColor(0xff6b6b);
-        subMsg.setText("おめでとうございます！");
-      } else {
-        // Draw
-        msg.setText("DRAW");
-        msg.setColor(0xffffff);
-        subMsg.setText("引き分けです");
-      }
+    resultMsg.setText("");
+    winnerMsg.setText("");
+    subMsg.setText("");
+
+    if (winnerType === "team") {
+      // Team mode: show team name with color
+      const teamColors: Record<string, { text: string; color: number }> = {
+        red: { text: "RED TEAM", color: 0xff6b6b },
+        blue: { text: "BLUE TEAM", color: 0x4ecdc4 },
+        green: { text: "GREEN TEAM", color: 0x45b7d1 },
+        yellow: { text: "YELLOW TEAM", color: 0xffe66d },
+      };
+      const teamInfo = teamColors[winner ?? "red"];
+      resultMsg.setText(`${teamInfo.text} WIN!`);
+      resultMsg.setColor(teamInfo.color);
+      winnerMsg.setText("");
+      subMsg.setText("チームで勝利！");
+    } else if (winner && this.latestState) {
+      // Individual mode: show player name
+      const winnerId = winner;
+      const winnerPlayer = this.latestState.players.find((p) => p.id === winnerId);
+      resultMsg.setText(`${winnerPlayer?.name ?? "プレイヤー"} の勝利！`);
+      resultMsg.setColor(0xff6b6b);
+      winnerMsg.setText("おめでとうございます！");
+      subMsg.setText("");
+    } else {
+      // Draw
+      resultMsg.setText("DRAW");
+      resultMsg.setColor(0xffffff);
+      winnerMsg.setText("");
+      subMsg.setText("引き分けです");
     }
     this.overlay.setVisible(true);
     this.overlay.setDepth(100);
