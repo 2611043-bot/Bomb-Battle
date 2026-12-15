@@ -10,8 +10,11 @@ const GAME_H = ROWS * CELL;
 
 const COLORS: Record<string, number> = {
   bg: 0xffd6ff,
-  wall: 0x5d4037,
+  floor: 0xfff3e0,
+  wall: 0x4a3a3a,
+  wallHighlight: 0x6b5a5a,
   block: 0x8d6e63,
+  blockDark: 0x6d4c41,
   blockLight: 0xa1887f,
 };
 
@@ -120,6 +123,11 @@ export class GameScene extends Phaser.Scene {
     this.roomId = roomId;
     this.playerId = playerId;
     this.playerName = playerName;
+    // ソケットはすでに接続済み（SocketProviderで管理）のため、
+    // 接続中テキストを非表示にしてゲーム状態の受信を待つ
+    if (this.connectingText) {
+      this.connectingText.setVisible(false);
+    }
     if (this.isSceneReady) {
       this.setupSocketListeners();
     } else {
@@ -159,6 +167,10 @@ export class GameScene extends Phaser.Scene {
     socket.on("game:state", (snapshot: GameStateSnapshot) => {
       this.latestState = snapshot;
       this.stateReceived = true;
+      // 接続中テキストを確実に非表示にする
+      if (this.connectingText) {
+        this.connectingText.setVisible(false);
+      }
       this.updateStatus();
     });
 
@@ -267,6 +279,9 @@ export class GameScene extends Phaser.Scene {
       this.roomId = info.roomId;
       this.playerId = info.playerId;
       this.playerName = info.playerName;
+      if (this.connectingText) {
+        this.connectingText.setVisible(false);
+      }
       this.setupSocketListeners();
     }
   }
@@ -306,21 +321,46 @@ export class GameScene extends Phaser.Scene {
           (x % 2 === 0 && y % 2 === 0 && x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1);
 
         if (isWall) {
+          // 壊せない壁：石のような頑丈な見た目
           g.fillStyle(COLORS.wall, 1);
-          g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 8);
-          g.fillStyle(0x3e2723, 1);
-          g.fillRoundedRect(px + 6, py + 6, CELL - 12, CELL - 12, 4);
+          g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 6);
+          // 縁取り
+          g.fillStyle(COLORS.wallHighlight, 1);
+          g.fillRect(px + 2, py + 2, CELL - 4, 4);
+          g.fillRect(px + 2, py + CELL - 6, CELL - 4, 4);
+          g.fillRect(px + 2, py + 2, 4, CELL - 4);
+          g.fillRect(px + CELL - 6, py + 2, 4, CELL - 4);
+          // ひび割れ模様
+          g.fillStyle(0x3a2a2a, 1);
+          g.fillRect(px + 8, py + 8, 2, 6);
+          g.fillRect(px + 14, py + 12, 6, 2);
+          g.fillRect(px + 20, py + 8, 2, 6);
         } else {
           const isBlock =
             x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1 && !(x % 2 === 0 && y % 2 === 0);
           if (isBlock) {
+            // 壊せるブロック：木箱のような見た目
             g.fillStyle(COLORS.block, 1);
-            g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 6);
-            g.fillStyle(COLORS.blockLight, 1);
-            g.fillRect(px + 8, py + 8, CELL - 16, 6);
-            g.fillRect(px + 8, py + CELL - 14, CELL - 16, 6);
-            g.fillRect(px + 8, py + 8, 6, CELL - 16);
-            g.fillRect(px + CELL - 14, py + 8, 6, CELL - 16);
+            g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 4);
+            // 木目の縦線
+            g.fillStyle(COLORS.blockDark, 1);
+            g.fillRect(px + 8, py + 4, 2, CELL - 8);
+            g.fillRect(px + CELL - 10, py + 4, 2, CELL - 8);
+            // 木目の横線
+            g.fillRect(px + 4, py + 8, CELL - 8, 2);
+            g.fillRect(px + 4, py + CELL - 10, CELL - 8, 2);
+            // コーナー補強
+            g.fillRect(px + 4, py + 4, 4, 4);
+            g.fillRect(px + CELL - 8, py + 4, 4, 4);
+            g.fillRect(px + 4, py + CELL - 8, 4, 4);
+            g.fillRect(px + CELL - 8, py + CELL - 8, 4, 4);
+          } else {
+            // 床：明るい色で控えめな格子模様
+            g.fillStyle(COLORS.floor, 1);
+            g.fillRect(px + 2, py + 2, CELL - 4, CELL - 4);
+            g.fillStyle(0xffe0b2, 1);
+            g.fillRect(px + 2, py + 2, 2, CELL - 4);
+            g.fillRect(px + 2, py + 2, CELL - 4, 2);
           }
         }
       }
