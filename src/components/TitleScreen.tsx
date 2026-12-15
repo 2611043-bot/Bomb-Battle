@@ -19,6 +19,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSettings,
 }) => {
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <div className="title">
@@ -47,18 +48,44 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {rulesOpen && (
-          <div className="rules-card">
-            <h3>遊び方</h3>
-            <ul>
-              <li>矢印キーで移動、スペースで爆弾設置</li>
-              <li>爆風に当たると脱落です</li>
-              <li>壊せるブロックからアイテムが出現</li>
-              <li>最後まで生き残ったプレイヤーの勝利</li>
-              <li>制限時間は3分です</li>
-            </ul>
-            <button className="btn btn-outline" onClick={() => setRulesOpen(false)}>
-              閉じる
-            </button>
+          <div className="modal-overlay" onClick={() => setRulesOpen(false)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <h2>遊び方</h2>
+              <div className="howto-content">
+                <h3>基本操作</h3>
+                <ul>
+                  <li>W / A / S / D：移動</li>
+                  <li>↑ / ↓ / ← / →：移動</li>
+                  <li>Space：爆弾を設置</li>
+                </ul>
+                <h3>ゲームのルール</h3>
+                <ul>
+                  <li>爆弾を設置して相手を倒そう！</li>
+                  <li>爆風に当たると脱落です。</li>
+                  <li>壊せるブロックからアイテムが出ることがあります。</li>
+                  <li>最後まで生き残ったプレイヤーの勝利です。</li>
+                  <li>制限時間終了時はゲーム内の勝敗判定に従います。</li>
+                </ul>
+              </div>
+              <button className="btn btn-outline" onClick={() => setRulesOpen(false)}>
+                閉じる
+              </button>
+            </div>
+          </div>
+        )}
+
+        {settingsOpen && (
+          <div className="modal-overlay" onClick={() => setSettingsOpen(false)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <h2>設定</h2>
+              <div className="settings-content">
+                <h3>サウンド設定</h3>
+                <p className="sound-disabled">現在、サウンド機能は未実装です。</p>
+              </div>
+              <button className="btn btn-outline" onClick={() => setSettingsOpen(false)}>
+                閉じる
+              </button>
+            </div>
           </div>
         )}
       </div>

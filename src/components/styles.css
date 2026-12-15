@@ -502,3 +502,70 @@ canvas {
 .change-name-btn:hover {
   background: #ffd6ff;
 }
+
+/* モーダルオーバーレイ */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  backdrop-filter: blur(4px);
+}
+
+/* モーダルパネル */
+.modal {
+  background: #fff;
+  border-radius: 16px;
+  padding: 32px;
+  max-width: 480px;
+  width: 90%;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.3);
+}
+
+.modal h2 {
+  margin: 0 0 20px 0;
+  color: #ff4422;
+  font-size: 1.5rem;
+  text-align: center;
+}
+
+.modal h3 {
+  margin: 16px 0 8px 0;
+  color: #333;
+  font-size: 1.1rem;
+}
+
+.modal p {
+  margin: 0 0 12px 0;
+  color: #555;
+  font-size: 1rem;
+}
+
+.modal ul {
+  margin: 8px 0 16px 0;
+  padding-left: 24px;
+  color: #333;
+}
+
+.modal ul li {
+  margin-bottom: 6px;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+/* サウンド無効表示 */
+.sound-disabled {
+  font-size: 0.9rem;
+  color: #888;
+  font-style: italic;
+  text-align: center;
+  margin: 8px 0 0 0;
+}
