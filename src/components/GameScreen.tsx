@@ -74,7 +74,20 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     };
 
     tryConnect();
-  }, [socket, roomId, playerId, playerName]);
+
+    // ゲーム終了後、どちらかがスペースキーを押すと両プレイヤーがタイトルへ戻る
+    if (socket) {
+      socket.on("game:end", () => {
+        onBack();
+      });
+    }
+
+    return () => {
+      if (socket) {
+        socket.off("game:end");
+      }
+    };
+  }, [socket, roomId, playerId, playerName, onBack]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {

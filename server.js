@@ -938,6 +938,11 @@ io.on("connection", (socket) => {
     }
   });
 
+  socket.on("game:end", (roomId) => {
+    // ゲーム終了後、どちらかがスペースキーを押すと両プレイヤーがタイトルへ戻る
+    io.to(roomId).emit("game:end");
+  });
+
   socket.on("disconnect", () => {
     const roomId = socket.data.roomId;
     const playerId = socket.data.playerId;

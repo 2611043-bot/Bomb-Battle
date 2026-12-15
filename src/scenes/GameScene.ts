@@ -634,9 +634,8 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, dt: number): void {
     if (this.latestState?.gameOver) {
-      if (this.spaceKey.isDown) {
-        this.scene.stop();
-        this.scene.start("TitleScene");
+      if (Phaser.Input.Keyboard.JustDown(this.spaceKey) && this.socket) {
+        this.socket.emit("game:end", this.roomId);
       }
       return;
     }
