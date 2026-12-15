@@ -1139,6 +1139,9 @@ function createSnapshot(game) {
     destroyingBlocks: Array.from(game.destroyingBlocks.entries()).map(
       ([key, block]) => ({ key, item: block.item, lifeMs: block.lifeMs })
     ),
+    blocks: Array.from(game.map.cells.entries()).flatMap(([y, row]) =>
+      row.map((cell, x) => (cell === "block" ? { x, y } : null))
+    ).filter(Boolean),
     timeRemainingSec: game.timeRemainingSec,
     gameOver: game.gameOver,
     winner: game.winner,

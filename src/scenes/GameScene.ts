@@ -58,12 +58,18 @@ interface RemoteDestroyingBlock {
   lifeMs: number;
 }
 
+interface RemoteBlock {
+  x: number;
+  y: number;
+}
+
 interface GameStateSnapshot {
   players: RemotePlayer[];
   bombs: RemoteBomb[];
   explosions: RemoteExplosion[];
   items: RemoteItem[];
   destroyingBlocks: RemoteDestroyingBlock[];
+  blocks: RemoteBlock[];
   timeRemainingSec: number;
   gameOver: boolean;
   winner: string | null;
@@ -96,7 +102,6 @@ export class GameScene extends Phaser.Scene {
   private explosionGraphics: Phaser.GameObjects.Graphics[] = [];
   private itemGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
   private destroyingBlockGraphics: Map<string, Phaser.GameObjects.Graphics> = new Map();
-  private destroyedBlocks: Set<string> = new Set();
 
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private spaceKey!: Phaser.Input.Keyboard.Key;
@@ -302,6 +307,9 @@ export class GameScene extends Phaser.Scene {
     const destroyingKeys = new Set(
       this.latestState?.destroyingBlocks.map((b) => b.key) ?? []
     );
+    const blockKeys = new Set(
+      this.latestState?.blocks?.map((b) => `${b.x},${b.y}`) ?? []
+    );
 
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
@@ -309,8 +317,8 @@ export class GameScene extends Phaser.Scene {
         const py = oy + y * CELL;
         const key = `${x},${y}`;
 
-        // Skip blocks being destroyed and already destroyed blocks
-        if (destroyingKeys.has(key) || this.destroyedBlocks.has(key)) continue;
+        // Skip blocks being destroyed (they are drawn with animation separately)
+        if (destroyingKeys.has(key)) continue;
 
         const isWall =
           x === 0 ||
@@ -318,9 +326,6 @@ export class GameScene extends Phaser.Scene {
           y === 0 ||
           y === ROWS - 1 ||
           (x % 2 === 0 && y % 2 === 0 && x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1);
-
-        const isBlock =
-          x > 0 && x < COLS - 1 && y > 0 && y < ROWS - 1 && !(x % 2 === 0 && y % 2 === 0);
 
         if (isWall) {
           // 壊せない壁：石のような頑丈な見た目
@@ -337,7 +342,7 @@ export class GameScene extends Phaser.Scene {
           g.fillRect(px + 8, py + 8, 2, 6);
           g.fillRect(px + 14, py + 12, 6, 2);
           g.fillRect(px + 20, py + 8, 2, 6);
-        } else if (isBlock) {
+        } else if (blockKeys.has(key)) {
           // 壊せるブロック：木箱のような見た目
           g.fillStyle(COLORS.block, 1);
           g.fillRoundedRect(px + 2, py + 2, CELL - 4, CELL - 4, 4);
@@ -354,7 +359,7 @@ export class GameScene extends Phaser.Scene {
           g.fillRect(px + 4, py + CELL - 8, 4, 4);
           g.fillRect(px + CELL - 8, py + CELL - 8, 4, 4);
         }
-        // ブロックがない場所は何も描画しない（背景のみ）
+        // ブロックがないセルは何も描画しない（背景のみ）
       }
     }
   }
@@ -497,8 +502,6 @@ export class GameScene extends Phaser.Scene {
     // Destroying blocks
     for (const block of this.latestState.destroyingBlocks) {
       if (block.lifeMs <= 0) {
-        // Animation complete - permanently mark as destroyed
-        this.destroyedBlocks.add(block.key);
         continue;
       }
       const [x, y] = block.key.split(",").map(Number);
