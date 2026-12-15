@@ -209,7 +209,7 @@ class Game {
         const cell = this.map.get(x, y);
         if (cell === null) break;
         cells.push({ x, y });
-        if (cell === "wall") break;
+        if (cell === "wall" || cell === "block") break;
       }
     }
     return cells;
