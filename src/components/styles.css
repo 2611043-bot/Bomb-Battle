@@ -355,6 +355,14 @@ canvas {
   width: min(260px, 80vw);
 }
 
+.name-input-error {
+  font-size: 0.85rem;
+  color: #ff4422;
+  margin-top: 6px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
 .room-status {
   font-size: 0.8rem;
   padding: 2px 8px;

@@ -101,9 +101,7 @@ export const RoomList: React.FC<RoomListProps> = ({
         <p className="title-subtitle">ルーム一覧</p>
 
         {error && (
-          <div className="rules-card" style={{ borderColor: "#ff4422" }}>
-            <p style={{ color: "#ff4422", margin: 0 }}>{error}</p>
-          </div>
+          <div className="name-input-error">{error}</div>
         )}
 
         <div className="name-input">

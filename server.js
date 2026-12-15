@@ -145,6 +145,7 @@ class Game {
     this.winnerType = null; // "player" or "team"
     this.gameMode = gameMode;
     this._timeAccumulator = 0;
+    this.timeLimitReached = false;
   }
 
   addPlayer(id, name, team, startX, startY) {
@@ -277,6 +278,21 @@ class Game {
     if (this.gameOver) return;
     const alive = Array.from(this.players.values()).filter((p) => p.alive);
 
+    // 爆発エフェクトが残っている間は勝敗を確定しない。
+    // 爆弾で最後の1人が倒された場合、爆発アニメーションが表示されるまで
+    // 勝敗確定を待つことで、プレイヤーが爆発エフェクトを確認できるようにする。
+    const hasActiveExplosions = this.explosions.some((e) => e.lifeMs > 0);
+    if (hasActiveExplosions) return;
+
+    // タイムアップ後も爆弾が残っている場合は、全爆弾が爆発し終わるまで
+    // 勝敗を確定しない。
+    if (this.timeLimitReached) {
+      const hasActiveBombs = this.bombs.some(
+        (b) => !b.exploded && b.timerMs > 0
+      );
+      if (hasActiveBombs) return;
+    }
+
     if (this.gameMode === "team") {
       // Team mode: count alive teams
       const aliveTeams = new Set(alive.map((p) => p.team).filter((t) => t !== null));
@@ -303,21 +319,9 @@ class Game {
       if (this.timeRemainingSec > 0) this.timeRemainingSec -= 1;
       if (this.timeRemainingSec <= 0) {
         this.timeRemainingSec = 0;
-        const alive = Array.from(this.players.values()).filter((p) => p.alive);
-        if (this.gameMode === "team") {
-          const aliveTeams = new Set(alive.map((p) => p.team).filter((t) => t !== null));
-          if (aliveTeams.size > 1) {
-            this.gameOver = true;
-            this.winnerType = "team";
-            this.winner = null; // draw
-          }
-        } else {
-          if (alive.length > 1) {
-            this.gameOver = true;
-            this.winnerType = "player";
-            this.winner = null;
-          }
-        }
+        // タイムアップしたが、爆弾の爆発処理が残っている場合は
+        // まだゲーム終了としない。全爆弾が爆発し終わってから勝敗を確定する。
+        this.timeLimitReached = true;
       }
     }
     for (let i = this.bombs.length - 1; i >= 0; i--) {
@@ -827,6 +831,37 @@ app.get("/api/rooms/:roomId", (req, res) => {
     return;
   }
   res.json(room);
+});
+
+// REST API: ゲーム開始
+app.post("/api/rooms/:roomId", (req, res) => {
+  const { roomId } = req.params;
+  const room = rooms.get(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Room not found" });
+    return;
+  }
+  if (room.inGame) {
+    res.status(400).json({ error: "Game already in progress" });
+    return;
+  }
+  const { playerId } = req.body;
+  if (!playerId) {
+    res.status(400).json({ error: "playerId is required" });
+    return;
+  }
+  const isHost = room.players.some((p) => p.id === playerId && p.isHost);
+  if (!isHost) {
+    res.status(403).json({ error: "Only host can start the game" });
+    return;
+  }
+  room.inGame = true;
+  room.status = "playing";
+  room.lastActivity = Date.now();
+  io.to(roomId).emit("room:updated", room);
+  io.to(roomId).emit("game:start", roomId);
+  startGameLoop(roomId);
+  res.json({ success: true });
 });
 
 // Socket.IO

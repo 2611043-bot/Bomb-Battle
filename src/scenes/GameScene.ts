@@ -637,6 +637,8 @@ export class GameScene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.spaceKey) && this.socket) {
         this.socket.emit("game:end", this.roomId);
       }
+      // ゲームオーバー後も爆発アニメーションなどを描画し続ける
+      this.renderEntities();
       return;
     }
 
