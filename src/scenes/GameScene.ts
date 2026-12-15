@@ -598,31 +598,35 @@ export class GameScene extends Phaser.Scene {
 
     if (winnerType === "team") {
       // Team mode: show team name with color
-      const teamColors: Record<string, { text: string; color: number }> = {
-        red: { text: "RED TEAM", color: 0xff6b6b },
-        blue: { text: "BLUE TEAM", color: 0x4ecdc4 },
-        green: { text: "GREEN TEAM", color: 0x45b7d1 },
-        yellow: { text: "YELLOW TEAM", color: 0xffe66d },
+      const teamColors: Record<string, { text: string; color: string }> = {
+        red: { text: "RED TEAM", color: "#ff6b6b" },
+        blue: { text: "BLUE TEAM", color: "#4ecdc4" },
+        green: { text: "GREEN TEAM", color: "#45b7d1" },
+        yellow: { text: "YELLOW TEAM", color: "#ffe66d" },
       };
       const teamInfo = teamColors[winner ?? "red"];
       resultMsg.setText(`${teamInfo.text} WIN!`);
       resultMsg.setColor(teamInfo.color);
       winnerMsg.setText("");
       subMsg.setText("チームで勝利！");
+      winnerMsg.setColor("#ffffff");
+      subMsg.setColor("#ffd6ff");
     } else if (winner && this.latestState) {
-      // Individual mode: show player name - bright yellow
+      // Individual mode: show player name - bright red/yellow
       const winnerId = winner;
       const winnerPlayer = this.latestState.players.find((p) => p.id === winnerId);
       resultMsg.setText(`${winnerPlayer?.name ?? "プレイヤー"} の勝利！`);
-      resultMsg.setColor(0xff6b6b);
+      resultMsg.setColor("#ff6b6b");
       winnerMsg.setText("おめでとうございます！");
+      winnerMsg.setColor("#ffffff");
       subMsg.setText("");
     } else {
       // Draw
       resultMsg.setText("DRAW");
-      resultMsg.setColor(0xffffff);
+      resultMsg.setColor("#ffffff");
       winnerMsg.setText("");
       subMsg.setText("引き分けです");
+      subMsg.setColor("#ffd6ff");
     }
     this.overlay.setVisible(true);
     this.overlay.setDepth(100);
