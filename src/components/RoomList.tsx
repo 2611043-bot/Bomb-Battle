@@ -8,6 +8,7 @@ export interface RoomListItem {
   playerCount: number;
   status: string; // "waiting" | "playing" | "finished"
   winnerInfo: any; // { winnerName: string|null, winnerTeam: string|null, draw: boolean }
+  finalRanking?: any[]; // 最終ランキング { id, name, team, color, alive }[]
 }
 
 interface RoomListProps {
@@ -143,7 +144,7 @@ export const RoomList: React.FC<RoomListProps> = ({
                   className="btn btn-outline result-btn"
                   onClick={() => showResult(room)}
                 >
-                  結果を見る
+                  勝敗
                 </button>
               ) : (
                 <button
@@ -163,7 +164,7 @@ export const RoomList: React.FC<RoomListProps> = ({
         <>
           <div className="title-bg" style={{ zIndex: 50 }} />
           <div className="result-popup">
-            <h2>ゲーム結果</h2>
+            <h2>勝敗結果</h2>
             {resultRoom.winnerInfo?.draw ? (
               <p className="result-text">結果：引き分け</p>
             ) : resultRoom.winnerInfo?.winnerTeam ? (
@@ -177,6 +178,28 @@ export const RoomList: React.FC<RoomListProps> = ({
             ) : (
               <p className="result-text">結果：不明</p>
             )}
+            {/* 順位リスト */}
+            {resultRoom.finalRanking && resultRoom.finalRanking.length > 0 ? (
+              <div className="ranking-list">
+                <h3>順位</h3>
+                {resultRoom.finalRanking.map((player: any, index: number) => {
+                  const rank = index + 1;
+                  const rankLabel = rank === 1 ? "1位" : rank === 2 ? "2位" : rank === 3 ? "3位" : `${rank}位`;
+                  const teamLabel = player.team ? `（${player.team}チーム）` : "";
+                  return (
+                    <div key={player.id} className="ranking-row">
+                      <span className="rank">{rankLabel}</span>
+                      <span className="player-name">{player.name}</span>{teamLabel}
+                      {player.alive ? (
+                        <span className="status-badge alive">生存</span>
+                      ) : (
+                        <span className="status-badge defeated">脱落</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
             <button className="btn btn-primary" onClick={closeResultPopup}>
               閉じる
             </button>

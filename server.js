@@ -109,6 +109,7 @@ class Player {
     this.bombRange = 2;
     this.speed = 1;
     this.placedBombs = 0;
+    this.eliminationOrder = null; // 死亡順位（null=生存中）
   }
 
   kill() { this.alive = false; }
@@ -146,6 +147,7 @@ class Game {
     this.gameMode = gameMode;
     this._timeAccumulator = 0;
     this.timeLimitReached = false;
+    this.eliminationCounter = 0; // 死亡順カウンター
   }
 
   addPlayer(id, name, team, startX, startY) {
@@ -251,6 +253,8 @@ class Game {
           continue;
         }
         player.kill();
+        // 死亡順位を記録
+        player.eliminationOrder = ++this.eliminationCounter;
       }
     }
   }
@@ -774,6 +778,10 @@ app.post("/api/rooms/:roomId/join", (req, res) => {
     res.status(404).json({ error: "Room not found" });
     return;
   }
+  if (room.status === "finished") {
+    res.status(403).json({ error: "Room is finished" });
+    return;
+  }
   if (room.players.length >= room.maxPlayers) {
     res.status(403).json({ error: "Room is full" });
     return;
@@ -872,6 +880,10 @@ io.on("connection", (socket) => {
     const room = rooms.get(roomId);
     if (!room) {
       callback({ ok: false, error: "Room not found" });
+      return;
+    }
+    if (room.status === "finished") {
+      callback({ ok: false, error: "Room is finished" });
       return;
     }
     if (room.players.length >= room.maxPlayers) {
@@ -1195,6 +1207,25 @@ function startGameLoop(roomId) {
           draw = true;
         }
         room.winnerInfo = { winnerName, winnerTeam, draw };
+        // 最終ランキングを保存（生存プレイヤーが上位、それ以降は脱落順）
+        const finalRanking = Array.from(game.players.values())
+          .filter((p) => !p.isNPC)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            team: p.team,
+            color: p.color,
+            alive: p.alive,
+          }))
+          .sort((a, b) => {
+            // 生存者が最上位
+            if (a.alive !== b.alive) return b.alive - a.alive;
+            // 両方生存：同順位
+            if (a.alive && b.alive) return 0;
+            // 両方死亡：死亡順が遅い方が上位（eliminationOrderが大きい方が上位）
+            return (b.eliminationOrder || 0) - (a.eliminationOrder || 0);
+          });
+        room.finalRanking = finalRanking;
         // NPCをルームから削除
         room.players = room.players.filter((p) => !p.isNPC);
         // ゲームからNPCを削除

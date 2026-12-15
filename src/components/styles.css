@@ -432,6 +432,62 @@ canvas {
   gap: 8px;
 }
 
+.change-name-btn:hover {
+  background: #ffd6ff;
+}
+
+/* ランキングリスト */
+.ranking-list {
+  margin: 16px 0;
+  padding: 12px;
+  background: #f8f8f8;
+  border-radius: 8px;
+}
+
+.ranking-list h3 {
+  margin: 0 0 12px 0;
+  color: #333;
+  font-size: 1.1rem;
+}
+
+.ranking-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 1rem;
+}
+
+.ranking-row .rank {
+  font-weight: 800;
+  color: #ff4422;
+  min-width: 40px;
+}
+
+.ranking-row .player-name {
+  flex: 1;
+  font-weight: 700;
+  color: #333;
+}
+
+.status-badge {
+  font-size: 0.8rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.status-badge.alive {
+  background: #d4edda;
+  color: #155724;
+}
+
+.status-badge.defeated {
+  background: #f8d7da;
+  color: #721c24;
+}
+
+/* プレイヤー名変更ボタン */
 .change-name-btn {
   margin-left: auto;
   padding: 4px 12px;
