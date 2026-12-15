@@ -104,6 +104,10 @@ export class GameScene extends Phaser.Scene {
 
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private spaceKey!: Phaser.Input.Keyboard.Key;
+  private keyW!: Phaser.Input.Keyboard.Key;
+  private keyA!: Phaser.Input.Keyboard.Key;
+  private keyS!: Phaser.Input.Keyboard.Key;
+  private keyD!: Phaser.Input.Keyboard.Key;
   private moveCooldown = 0;
   private readonly MOVE_INTERVAL = 140;
 
@@ -310,6 +314,18 @@ export class GameScene extends Phaser.Scene {
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.spaceKey = this.input.keyboard!.addKey(
       Phaser.Input.Keyboard.KeyCodes.SPACE
+    );
+    this.keyW = this.input.keyboard!.addKey(
+      Phaser.Input.Keyboard.KeyCodes.W
+    );
+    this.keyA = this.input.keyboard!.addKey(
+      Phaser.Input.Keyboard.KeyCodes.A
+    );
+    this.keyS = this.input.keyboard!.addKey(
+      Phaser.Input.Keyboard.KeyCodes.S
+    );
+    this.keyD = this.input.keyboard!.addKey(
+      Phaser.Input.Keyboard.KeyCodes.D
     );
 
     this.isSceneReady = true;
@@ -645,16 +661,21 @@ export class GameScene extends Phaser.Scene {
     this.moveCooldown -= dt;
     if (this.moveCooldown <= 0) {
       let moved = false;
-      if (this.cursors.left.isDown) {
+      // 矢印キーまたはWASDキーで移動（両方押しでも二重移動しない）
+      const left = this.cursors.left.isDown || this.keyA.isDown;
+      const right = this.cursors.right.isDown || this.keyD.isDown;
+      const up = this.cursors.up.isDown || this.keyW.isDown;
+      const down = this.cursors.down.isDown || this.keyS.isDown;
+      if (left) {
         this.sendInput("move", -1, 0);
         moved = true;
-      } else if (this.cursors.right.isDown) {
+      } else if (right) {
         this.sendInput("move", 1, 0);
         moved = true;
-      } else if (this.cursors.up.isDown) {
+      } else if (up) {
         this.sendInput("move", 0, -1);
         moved = true;
-      } else if (this.cursors.down.isDown) {
+      } else if (down) {
         this.sendInput("move", 0, 1);
         moved = true;
       }
