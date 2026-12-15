@@ -81,6 +81,7 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
       // ソケットはAppレベルで管理するため、ここで切断しない
       // イベントリスナーのみ削除
       socket.off("game:start");
+      socket.off("room:updated");
       socket.off("disconnect");
     };
   }, [socket, isConnected, roomId, playerId, playerName]);
@@ -250,9 +251,10 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
             <div
               key={p.id}
               className={`player-item ${p.isHost ? "host" : ""}`}
+              style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}
             >
               {p.id === playerId && showRenameInput ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+                <>
                   <input
                     className="rename-input"
                     value={newName}
@@ -261,15 +263,15 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
                   />
                   <button className="btn btn-primary" onClick={changeName}>変更</button>
                   <button className="btn btn-outline" onClick={() => { setShowRenameInput(false); setNewName(myPlayerName); }}>キャンセル</button>
-                </div>
+                </>
               ) : (
-                <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
+                <>
                   <span className="player-name">{p.name}</span>
                   {p.id === playerId && (
                     <button className="change-name-btn" onClick={() => { setShowRenameInput(true); setNewName(p.name); }}>名前変更</button>
                   )}
                   {p.isHost && <span className="host-badge">ホスト</span>}
-                </div>
+                </>
               )}
             </div>
           ))}

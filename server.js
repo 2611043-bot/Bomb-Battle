@@ -922,6 +922,26 @@ io.on("connection", (socket) => {
     room.lastActivity = Date.now();
     io.to(roomId).emit("room:updated", room);
     io.to(roomId).emit("game:start", roomId);
+
+    // ゲームにまだ追加されていないプレイヤーを全員追加
+    const game = roomGames.get(roomId);
+    if (game) {
+      const positions = [
+        { x: 1, y: 1 },
+        { x: 11, y: 1 },
+        { x: 1, y: 11 },
+        { x: 11, y: 11 },
+      ];
+      let posIndex = Array.from(game.players.keys()).length;
+      for (const p of room.players) {
+        if (!game.players.has(p.id)) {
+          const pos = positions[Math.min(posIndex, positions.length - 1)];
+          game.addPlayer(p.id, p.name, p.team, pos.x, pos.y);
+          posIndex++;
+        }
+      }
+    }
+
     // ゲームループを開始（全プレイヤーが揃ってから開始）
     startGameLoop(roomId);
   });
