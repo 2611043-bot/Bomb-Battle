@@ -23,8 +23,11 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
   const { socket, isConnected } = useSocket();
 
   const joinAttemptedRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isPollingRef = useRef(true);
 
   useEffect(() => {
+    isPollingRef.current = true;
     fetchRoom();
     const interval = setInterval(fetchRoom, 2000);
 
@@ -48,6 +51,7 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
 
     socket.on("game:start", () => {
       // ホスト以外のプレイヤーも試合開始通知を受け取りゲーム画面へ遷移
+      isPollingRef.current = false;
       onStartGame();
     });
 
@@ -56,6 +60,11 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
     });
 
     return () => {
+      isPollingRef.current = false;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
       clearInterval(interval);
       // ソケットはAppレベルで管理するため、ここで切断しない
       // イベントリスナーのみ削除
@@ -83,33 +92,61 @@ export const RoomWait: React.FC<RoomWaitProps> = ({
   }, [socket, isConnected, roomId, playerId, playerName]);
 
   async function fetchRoom() {
+    if (!isPollingRef.current) return;
+
+    // 既存のリクエストをキャンセル
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const res = await fetch(`/api/rooms/${roomId}`);
+      const res = await fetch(`/api/rooms/${roomId}`, {
+        signal: controller.signal,
+      });
+      if (res.status === 404) {
+        // ルームが既に削除されている - エラーとして扱わず、ポーリングを停止
+        isPollingRef.current = false;
+        setRoom(null);
+        setLoading(false);
+        return;
+      }
       if (!res.ok) throw new Error("Failed to fetch room");
       const data = await res.json();
       setRoom(data);
       setIsHost(data.players.some((p: any) => p.id === playerId && p.isHost));
     } catch (e) {
+      // AbortError は正常なキャンセルなのでエラーとして扱わない
+      if (e instanceof DOMException && e.name === "AbortError") {
+        return;
+      }
       setError(e instanceof Error ? e.message : "Unknown error");
     } finally {
       setLoading(false);
+      abortControllerRef.current = null;
     }
   }
 
   async function handleLeave() {
     try {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       await fetch(`/api/rooms/${roomId}/leave`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ playerId }),
+        signal: controller.signal,
       });
     } catch {
       // ignore
     }
+    abortControllerRef.current = null;
     onBack();
   }
 
   async function handleStart() {
+    isPollingRef.current = false;
     try {
       const res = await fetch(`/api/rooms/${roomId}`, {
         method: "POST",
