@@ -863,6 +863,34 @@ app.post("/api/rooms/:roomId", (req, res) => {
     res.status(403).json({ error: "Only host can start the game" });
     return;
   }
+
+  let game = roomGames.get(roomId);
+  let ais = roomAIs.get(roomId);
+  if (!game || !ais) {
+    // Socket.IO未接続時でもゲーム開始できるようGameを作成
+    game = new Game(13, 13, 40, TIME_LIMIT_SEC, room.mode);
+    roomGames.set(roomId, game);
+    ais = new Map();
+    roomAIs.set(roomId, ais);
+    for (const p of room.players) {
+      if (!game.players.has(p.id)) {
+        const positions = [
+          { x: 1, y: 1 },
+          { x: 11, y: 1 },
+          { x: 1, y: 11 },
+          { x: 11, y: 11 },
+        ];
+        const pos = positions[Math.min(Array.from(game.players.keys()).length, positions.length - 1)];
+        game.addPlayer(p.id, p.name, p.team, pos.x, pos.y);
+      }
+    }
+  }
+
+  if (game && ais) {
+    // NPC自動補充：人間プレイヤー数を基準に最大人数までNPCを追加
+    addNPCsForGameStart(room, game, ais);
+  }
+
   room.inGame = true;
   room.status = "playing";
   room.lastActivity = Date.now();
@@ -961,8 +989,12 @@ io.on("connection", (socket) => {
     const isHost = room.players.some((p) => p.id === playerId && p.isHost);
     if (!isHost) return;
 
-    // NPC自動補充は無効化（人間プレイヤーのみで試合開始）
-    // BotAIクラスは保持し、将来再利用可能
+    const game = roomGames.get(roomId);
+    const ais = roomAIs.get(roomId);
+    if (game && ais) {
+      // NPC自動補充：人間プレイヤー数を基準に最大人数までNPCを追加
+      addNPCsForGameStart(room, game, ais);
+    }
 
     room.inGame = true;
     room.status = "playing";
@@ -970,8 +1002,7 @@ io.on("connection", (socket) => {
     io.to(roomId).emit("room:updated", room);
     io.to(roomId).emit("game:start", roomId);
 
-    // ゲームにまだ追加されていないプレイヤーを全員追加
-    const game = roomGames.get(roomId);
+    // ゲームにまだ追加されていないプレイヤーを全員追加（NPC含む）
     if (game) {
       const positions = [
         { x: 1, y: 1 },
@@ -1161,6 +1192,65 @@ function getStartPosition(game, playerCount) {
     { x: 11, y: 11 },
   ];
   return positions[Math.min(playerCount - 1, positions.length - 1)];
+}
+
+// ゲーム開始時にNPCを自動補充する（最大人数 - 人間プレイヤー数 分だけ追加）
+// 重複防止：room.inGame ガードによりgame:startの2回目以降は追加されない
+function addNPCsForGameStart(room, game, ais) {
+  const humanCount = room.players.filter((p) => !p.isNPC).length;
+  const npcCount = room.maxPlayers - humanCount;
+  if (npcCount <= 0) return;
+
+  const npcStartIndex = room.npcCounter || 0;
+  const teams = ["red", "blue", "green", "yellow"];
+  const positions = [
+    { x: 1, y: 1 },
+    { x: 11, y: 1 },
+    { x: 1, y: 11 },
+    { x: 11, y: 11 },
+  ];
+
+  // チーム戦：人間プレイヤーにチームを割り当て（未割り当てのみ）
+  let teamIndex = 0;
+  if (room.mode === "team") {
+    for (const p of room.players) {
+      if (!p.isNPC && !p.team) {
+        p.team = teams[teamIndex % teams.length];
+        teamIndex++;
+      }
+    }
+  }
+
+  for (let i = 0; i < npcCount; i++) {
+    const npcIndex = npcStartIndex + i;
+    const npcId = `npc_${npcIndex}`;
+    const npcName = `CPU ${npcIndex + 1}`;
+
+    let team = null;
+    if (room.mode === "team") {
+      team = teams[(teamIndex + i) % teams.length];
+    }
+
+    const posIndex = room.players.length + i;
+    const pos = positions[Math.min(posIndex, positions.length - 1)];
+
+    const npcPlayer = {
+      id: npcId,
+      name: npcName,
+      team: team,
+      color: defaultColor(room.players.length + i),
+      isHost: false,
+      isNPC: true,
+    };
+
+    room.players.push(npcPlayer);
+    game.addPlayer(npcId, npcName, team, pos.x, pos.y);
+
+    const botAI = new BotAI(npcId, "NORMAL");
+    ais.set(npcId, botAI);
+  }
+
+  room.npcCounter = npcStartIndex + npcCount;
 }
 
 function startGameLoop(roomId) {
