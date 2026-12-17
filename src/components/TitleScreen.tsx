@@ -39,10 +39,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button className="btn btn-primary" onClick={onStart}>
             ゲーム開始
           </button>
-          <button className="btn btn-outline" onClick={onHowToPlay}>
+          <button className="btn btn-outline" onClick={() => { onHowToPlay(); setRulesOpen(true); }}>
             遊び方
           </button>
-          <button className="btn btn-outline" onClick={onSettings}>
+          <button className="btn btn-outline" onClick={() => { onSettings(); setSettingsOpen(true); }}>
             設定
           </button>
         </div>
