@@ -413,9 +413,11 @@ class BotAI {
     this.target = null;
     this.lastDecisionMs = 0;
     this.bombCooldownMs = 0;
+    this.moveCooldown = 0;
     this.stuckCounter = 0;
     this.lastX = 0;
     this.lastY = 0;
+    this.retreatTarget = null;
   }
 
   update(game, dtMs) {
@@ -424,14 +426,39 @@ class BotAI {
 
     this.lastDecisionMs += dtMs;
     this.bombCooldownMs = Math.max(0, this.bombCooldownMs - dtMs);
+    this.moveCooldown = Math.max(0, this.moveCooldown - dtMs);
 
-    const escape = this.tryEscape(game, player);
-    if (escape) return escape;
+    const canMove = this.moveCooldown <= 0;
 
+    // 1. 最優先：爆発が迫っている場合は生存を最優先（退避中も継続）
+    if (canMove) {
+      const escape = this.tryEscape(game, player);
+      if (escape) {
+        this.state = "ESCAPE";
+        this.retreatTarget = null;
+        this.moveCooldown = this.params.decisionIntervalMs;
+        return escape;
+      }
+    }
+
+    // 2. 退避中：事前に決めた安全な場所へ移動し続ける
+    if (this.state === "RETREAT" && this.retreatTarget && canMove) {
+      const retreat = this.doRetreat(game, player);
+      if (retreat) {
+        this.moveCooldown = 200;
+        return retreat;
+      }
+      this.state = "WANDER";
+      this.retreatTarget = null;
+    }
+
+    // 3. 判定間隔チェック（移動クールダウン中は状態遷移もスキップ）
     if (this.lastDecisionMs < this.params.decisionIntervalMs) return {};
     this.lastDecisionMs = 0;
 
     const nowMs = Date.now();
+
+    // 4. ターゲットの有効性チェック
     if (this.target && this.target.type === "player") {
       const targetPlayer = game.players.get(this.target.id);
       if (!targetPlayer || !targetPlayer.alive) {
@@ -448,51 +475,23 @@ class BotAI {
       }
     }
 
+    // 5. 状態決定
     this.decideState(game, player, nowMs);
     return this.executeState(game, player);
   }
 
   tryEscape(game, player) {
     const dangerBombs = game.bombs.filter(
-      (b) => !b.exploded && b.timerMs < 2500
+      (b) => !b.exploded && b.timerMs < 2500 &&
+        !(this.state === "RETREAT" && b.ownerId === this.playerId)
     );
     for (const bomb of dangerBombs) {
       const cells = game.explosionCells(bomb.gridX, bomb.gridY, bomb.range);
       if (cells.some((c) => c.x === player.gridX && c.y === player.gridY)) {
         const escapeDir = this.findEscapeDirection(game, player, bomb);
         if (escapeDir) {
-          this.state = "ESCAPE";
-          return { move: escapeDir };
+          return escapeDir;
         }
-      }
-    }
-    // 爆弾が設置直後に爆発しそうな場合、現在位置が危険なら即座に退避
-    const ownBombs = game.bombs.filter(
-      (b) => !b.exploded && b.ownerId === this.playerId && b.timerMs < 2000
-    );
-    for (const bomb of ownBombs) {
-      const cells = game.explosionCells(bomb.gridX, bomb.gridY, bomb.range);
-      if (cells.some((c) => c.x === player.gridX && c.y === player.gridY)) {
-        const escapeDir = this.findEscapeDirection(game, player, bomb);
-        if (escapeDir) {
-          this.state = "ESCAPE";
-          return { move: escapeDir };
-        }
-      }
-    }
-    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-    for (const [dx, dy] of dirs) {
-      const nx = player.gridX + dx;
-      const ny = player.gridY + dy;
-      if (!game.map.isPassable(nx, ny)) continue;
-      const willBeDanger = game.bombs.some((b) => {
-        if (b.exploded) return false;
-        const cells = game.explosionCells(b.gridX, b.gridY, b.range);
-        return cells.some((c) => c.x === nx && c.y === ny);
-      });
-      if (willBeDanger && Math.random() * 100 < this.params.avoidDangerChance) {
-        this.state = "ESCAPE";
-        return { move: [dx, dy] };
       }
     }
     return null;
@@ -524,7 +523,107 @@ class BotAI {
     return safe[Math.floor(Math.random() * safe.length)];
   }
 
+  // 現在の爆弾による危険セルを一括計算
+  getDangerCells(game) {
+    const dangerCells = new Set();
+    for (const bomb of game.bombs) {
+      if (bomb.exploded) continue;
+      for (const c of game.explosionCells(bomb.gridX, bomb.gridY, bomb.range)) {
+        dangerCells.add(`${c.x},${c.y}`);
+      }
+    }
+    return dangerCells;
+  }
+
+  // 自分が現在危険セルにいるか
+  isInDanger(game, player) {
+    const dangerCells = this.getDangerCells(game);
+    return dangerCells.has(`${player.gridX},${player.gridY}`);
+  }
+
+  // 安全な退避先セルを探す（爆風圏外、到達可能）
+  findSafeRetreatCell(game, player) {
+    const dangerCells = this.getDangerCells(game);
+    const candidates = [];
+    // 自分から1〜7マス離れたセルを探索（dangerCellsで爆風圏内を除外）
+    for (let dist = 1; dist <= 7; dist++) {
+      for (let dy = -dist; dy <= dist; dy++) {
+        for (let dx = -dist; dx <= dist; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== dist) continue;
+          const nx = player.gridX + dx;
+          const ny = player.gridY + dy;
+          if (!game.map.isPassable(nx, ny)) continue;
+          if (dangerCells.has(`${nx},${ny}`)) continue;
+          const occupied = game.bombs.some(
+            (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+          );
+          if (occupied) continue;
+          const other = Array.from(game.players.values()).find(
+            (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+          );
+          if (other) continue;
+          candidates.push({ x: nx, y: ny, dist });
+        }
+      }
+      if (candidates.length > 0) break;
+    }
+    if (candidates.length === 0) return null;
+    // 最も遠い安全セルを優先、同距離ならランダム
+    const maxDist = Math.max(...candidates.map(c => c.dist));
+    const farthest = candidates.filter(c => c.dist === maxDist);
+    return farthest[Math.floor(Math.random() * farthest.length)];
+  }
+
+  // 指定位置に仮想爆弾を加味した危険セルを計算
+  getDangerCellsWithBomb(game, bombX, bombY, bombRange) {
+    const dangerCells = this.getDangerCells(game);
+    for (const c of game.explosionCells(bombX, bombY, bombRange)) {
+      dangerCells.add(`${c.x},${c.y}`);
+    }
+    return dangerCells;
+  }
+
+  // 危険セルセットを受け取って安全な退避先を探す
+  findSafeRetreatCellWithDanger(game, player, dangerCells) {
+    const candidates = [];
+    for (let dist = 1; dist <= 7; dist++) {
+      for (let dy = -dist; dy <= dist; dy++) {
+        for (let dx = -dist; dx <= dist; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== dist) continue;
+          const nx = player.gridX + dx;
+          const ny = player.gridY + dy;
+          if (!game.map.isPassable(nx, ny)) continue;
+          if (dangerCells.has(`${nx},${ny}`)) continue;
+          const occupied = game.bombs.some(
+            (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+          );
+          if (occupied) continue;
+          const other = Array.from(game.players.values()).find(
+            (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+          );
+          if (other) continue;
+          candidates.push({ x: nx, y: ny, dist });
+        }
+      }
+      if (candidates.length > 0) break;
+    }
+    if (candidates.length === 0) return null;
+    const maxDist = Math.max(...candidates.map(c => c.dist));
+    const farthest = candidates.filter(c => c.dist === maxDist);
+    return farthest[Math.floor(Math.random() * farthest.length)];
+  }
+
   decideState(game, player, nowMs) {
+    // 退避中は状態を上書きしない
+    if (this.state === "RETREAT") return;
+
+    // 現在危険ならESCAPE
+    if (this.isInDanger(game, player)) {
+      this.state = "ESCAPE";
+      this.target = null;
+      return;
+    }
+
     let nearestItem = null;
     let nearestDist = Infinity;
     for (const item of game.items) {
@@ -581,6 +680,7 @@ class BotAI {
   executeState(game, player) {
     switch (this.state) {
       case "ESCAPE": return this.doEscape(game, player);
+      case "RETREAT": return this.doRetreat(game, player);
       case "SEEK_ITEM": return this.doSeekItem(game, player);
       case "CHASE": return this.doChase(game, player);
       default: return this.doWander(game, player);
@@ -589,13 +689,7 @@ class BotAI {
 
   doEscape(game, player) {
     const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-    const dangerCells = new Set();
-    for (const bomb of game.bombs) {
-      if (bomb.exploded) continue;
-      for (const c of game.explosionCells(bomb.gridX, bomb.gridY, bomb.range)) {
-        dangerCells.add(`${c.x},${c.y}`);
-      }
-    }
+    const dangerCells = this.getDangerCells(game);
     const safe = [];
     for (const [dx, dy] of dirs) {
       const nx = player.gridX + dx;
@@ -618,6 +712,38 @@ class BotAI {
     return {};
   }
 
+  doRetreat(game, player) {
+    if (!this.retreatTarget) return null;
+    const dx = this.retreatTarget.x - player.gridX;
+    const dy = this.retreatTarget.y - player.gridY;
+    if (dx === 0 && dy === 0) return null;
+    const dangerCells = this.getDangerCells(game);
+    // 全4方向を目標への近接度（マンハッタン距離の減少量）でソート
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    const scored = dirs.map(([mx, my]) => {
+      const nx = player.gridX + mx;
+      const ny = player.gridY + my;
+      const curDist = Math.abs(dx) + Math.abs(dy);
+      const newDist = Math.abs(dx - mx) + Math.abs(dy - my);
+      return { move: [mx, my], distReduction: curDist - newDist, nx, ny };
+    });
+    scored.sort((a, b) => b.distReduction - a.distReduction);
+    for (const { move, nx, ny } of scored) {
+      if (!game.map.isPassable(nx, ny)) continue;
+      if (dangerCells.has(`${nx},${ny}`)) continue;
+      const occupied = game.bombs.some(
+        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
+      );
+      if (occupied) continue;
+      const other = Array.from(game.players.values()).find(
+        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
+      );
+      if (other) continue;
+      return { move };
+    }
+    return null;
+  }
+
   doSeekItem(game, player) {
     if (!this.target) return this.doWander(game, player);
     if (this.target.type === "item") {
@@ -631,9 +757,13 @@ class BotAI {
     if (this.target.type === "block") {
       const dist = Math.abs(player.gridX - this.target.x) + Math.abs(player.gridY - this.target.y);
       if (dist <= 1 && this.bombCooldownMs <= 0 && player.canPlaceBomb()) {
-        const escapeExists = this.hasEscapeRoute(game, player);
-        if (escapeExists && Math.random() * 100 < 60) {
+        const dangerCells = this.getDangerCellsWithBomb(game, player.gridX, player.gridY, player.bombRange);
+        const retreatCell = this.findSafeRetreatCellWithDanger(game, player, dangerCells);
+        if (retreatCell) {
+          this.retreatTarget = retreatCell;
+          this.state = "RETREAT";
           this.bombCooldownMs = this.params.bombCooldownMs;
+          this.moveCooldown = 200;
           return { placeBomb: true };
         }
       }
@@ -650,9 +780,13 @@ class BotAI {
     this.target.y = targetPlayer.gridY;
     const dist = Math.abs(player.gridX - targetPlayer.gridX) + Math.abs(player.gridY - targetPlayer.gridY);
     if (dist <= 3 && this.bombCooldownMs <= 0 && player.canPlaceBomb()) {
-      const escapeExists = this.hasEscapeRoute(game, player);
-      if (escapeExists && Math.random() * 100 < 70) {
+      const dangerCells = this.getDangerCellsWithBomb(game, player.gridX, player.gridY, player.bombRange);
+      const retreatCell = this.findSafeRetreatCellWithDanger(game, player, dangerCells);
+      if (retreatCell) {
+        this.retreatTarget = retreatCell;
+        this.state = "RETREAT";
         this.bombCooldownMs = this.params.bombCooldownMs;
+        this.moveCooldown = 200;
         return { placeBomb: true };
       }
     }
@@ -668,51 +802,13 @@ class BotAI {
     }
     this.lastX = player.gridX;
     this.lastY = player.gridY;
-    // 現在位置が危険（自分の爆弾の爆風範囲内）なら最優先で脱出
-    const dangerBombs = game.bombs.filter(
-      (b) => !b.exploded && b.ownerId === this.playerId
-    );
-    const inOwnDanger = dangerBombs.some((b) => {
-      const cells = game.explosionCells(b.gridX, b.gridY, b.range);
-      return cells.some((c) => c.x === player.gridX && c.y === player.gridY);
-    });
-    if (inOwnDanger && this.bombCooldownMs <= 0 && player.canPlaceBomb()) {
-      // 自爆危険：爆弾を置いて逃げる
-      const escapeExists = this.hasEscapeRoute(game, player);
-      if (escapeExists && Math.random() * 100 < 80) {
-        this.bombCooldownMs = this.params.bombCooldownMs;
-        return { placeBomb: true };
-      }
-    }
-    // 危険セル（爆風範囲内）を事前計算
-    const dangerCells = new Set();
-    for (const bomb of game.bombs) {
-      if (bomb.exploded) continue;
-      for (const c of game.explosionCells(bomb.gridX, bomb.gridY, bomb.range)) {
-        dangerCells.add(`${c.x},${c.y}`);
-      }
-    }
+    const dangerCells = this.getDangerCells(game);
     const shuffled = [...dirs].sort(() => Math.random() - 0.5);
     for (const [dx, dy] of shuffled) {
       const nx = player.gridX + dx;
       const ny = player.gridY + dy;
       if (!game.map.isPassable(nx, ny)) continue;
       if (dangerCells.has(`${nx},${ny}`)) continue;
-      const occupied = game.bombs.some(
-        (b) => !b.exploded && b.gridX === nx && b.gridY === ny
-      );
-      if (occupied) continue;
-      const other = Array.from(game.players.values()).find(
-        (p) => p.id !== this.playerId && p.alive && p.gridX === nx && p.gridY === ny
-      );
-      if (other) continue;
-      return { move: [dx, dy] };
-    }
-    // 全方向危険または通行不可の場合、待機せず危険でない方向へ強制移動を試行
-    for (const [dx, dy] of dirs) {
-      const nx = player.gridX + dx;
-      const ny = player.gridY + dy;
-      if (!game.map.isPassable(nx, ny)) continue;
       const occupied = game.bombs.some(
         (b) => !b.exploded && b.gridX === nx && b.gridY === ny
       );
@@ -738,14 +834,7 @@ class BotAI {
       if (dy !== 0) candidates.push([0, Math.sign(dy)]);
       if (dx !== 0) candidates.push([Math.sign(dx), 0]);
     }
-    // 危険セル（爆風範囲内）を事前計算
-    const dangerCells = new Set();
-    for (const bomb of game.bombs) {
-      if (bomb.exploded) continue;
-      for (const c of game.explosionCells(bomb.gridX, bomb.gridY, bomb.range)) {
-        dangerCells.add(`${c.x},${c.y}`);
-      }
-    }
+    const dangerCells = this.getDangerCells(game);
     for (const [mx, my] of candidates) {
       const nx = player.gridX + mx;
       const ny = player.gridY + my;
